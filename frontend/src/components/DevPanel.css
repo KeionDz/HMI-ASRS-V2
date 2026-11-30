@@ -1,0 +1,129 @@
+/* Developer panel (DevPanel.tsx). Uses the dashboard tokens, so it follows
+   the day/night theme. Sits above the status footer (126 px). */
+
+.dev-fab {
+  position: fixed;
+  right: 14px;
+  bottom: 140px;
+  z-index: 9000;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 11px;
+  border: 1px solid var(--amber);
+  border-radius: 999px;
+  background: var(--surface-raised);
+  color: var(--amber);
+  font: 700 11px/1 'Cascadia Code', Consolas, monospace;
+  letter-spacing: .08em;
+  opacity: .7;
+  cursor: pointer;
+  box-shadow: 0 6px 18px #0006;
+}
+.dev-fab:hover { opacity: 1; }
+
+.dev-panel {
+  position: fixed;
+  right: 14px;
+  bottom: 140px;
+  z-index: 9001;
+  display: flex;
+  flex-direction: column;
+  width: min(980px, calc(100vw - 28px));
+  height: min(640px, calc(100vh - 170px));
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font: 12px/1.45 'Cascadia Code', Consolas, monospace;
+  box-shadow: 0 24px 48px #000a;
+}
+
+.dev-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-raised);
+  border-radius: 10px 10px 0 0;
+}
+.dev-head strong { display: inline-flex; align-items: center; gap: 7px; color: var(--amber); }
+.dev-tools { display: inline-flex; align-items: center; gap: 10px; color: var(--muted); }
+.dev-tools em { color: var(--green); font-style: normal; }
+.dev-tools label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.dev-tools button,
+.dev-filter button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 7px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.dev-tools button:hover,
+.dev-filter button:hover { border-color: var(--muted); }
+
+.dev-tabs { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+.dev-tabs button {
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+.dev-tabs button.active { color: var(--cyan); border-bottom-color: var(--cyan); }
+
+.dev-error { margin: 0; padding: 8px 12px; background: #ef4d531f; color: var(--red); border-bottom: 1px solid var(--line); }
+.dev-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 10px 12px; }
+.dev-muted { color: var(--muted); padding: 12px 2px; }
+
+.dev-overview { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.dev-overview article { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-raised); }
+.dev-overview h4 { margin: 0 0 8px; color: var(--cyan); font-size: 12px; }
+.dev-overview dl { display: grid; grid-template-columns: 110px 1fr; gap: 4px 10px; margin: 0; }
+.dev-overview dt { color: var(--muted); }
+.dev-overview dd { margin: 0; overflow-wrap: anywhere; }
+.dev-action {
+  margin-top: 10px;
+  padding: 7px 10px;
+  border: 1px solid var(--cyan);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cyan);
+  font: inherit;
+  cursor: pointer;
+}
+.dev-action:disabled { opacity: .5; cursor: wait; }
+.dev-check { margin: 8px 0 0; padding-left: 16px; }
+
+.dev-filter { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; color: var(--muted); }
+.dev-filter label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.dev-filter span { display: inline-flex; align-items: center; gap: 6px; color: var(--amber); }
+
+.dev-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.dev-table th { position: sticky; top: -10px; padding: 6px; background: var(--surface); color: var(--muted); font-weight: 400; text-align: left; border-bottom: 1px solid var(--line); }
+.dev-table td { padding: 5px 6px; border-bottom: 1px solid var(--line); vertical-align: top; white-space: nowrap; }
+.dev-table td.dev-path { white-space: normal; overflow-wrap: anywhere; width: 100%; }
+.dev-row { cursor: pointer; }
+.dev-row:hover td { background: var(--surface-raised); }
+.dev-detail td { white-space: normal; background: var(--surface-raised); }
+.dev-detail p { margin: 0 0 6px; color: var(--muted); }
+.dev-json { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.dev-detail pre { margin: 4px 0 0; max-height: 260px; overflow: auto; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.dev-panel .good { color: var(--green); }
+.dev-panel .warn { color: var(--amber); }
+.dev-panel .bad { color: var(--red); }
+
+@media (max-width: 760px) {
+  .dev-overview,
+  .dev-json { grid-template-columns: 1fr; }
+}

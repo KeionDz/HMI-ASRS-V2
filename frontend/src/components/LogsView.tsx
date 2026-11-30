@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react'
 import { Activity, FileJson2, FileSpreadsheet, Radio, X } from 'lucide-react'
 
 import './LogsView.css'
+import { SHOW_DEMO_DATA, unavailable } from '../config/availability'
 
 type LogLevel = 'debug' | 'info' | 'warn' | 'error'
 type LogCategory = 'audit' | 'process' | 'device' | 'ingestion' | 'system'
@@ -117,7 +118,8 @@ function downloadFile(filename: string, content: string, mimeType: string) {
 }
 
 function LogsView({ isActive, onClose }: LogsViewProps) {
-  const [entries, setEntries] = useState(createMockLogs)
+  const [entries, setEntries] = useState<LogEntry[]>(() => (SHOW_DEMO_DATA ? createMockLogs() : []))
+  const [loadError, setLoadError] = useState('')
   const [activeTab, setActiveTab] = useState<'logs' | 'diagnostics'>('logs')
   const [diagnosticEntries, setDiagnosticEntries] = useState<DiagnosticEntry[]>([])
   const [diagnosticError, setDiagnosticError] = useState('')
@@ -133,8 +135,32 @@ function LogsView({ isActive, onClose }: LogsViewProps) {
   const [isLive, setIsLive] = useState(true)
   const [expandedId, setExpandedId] = useState<string | null>(null)
 
+  // Release builds show the HMI server's own log (GET /api/logs, newest 100).
   useEffect(() => {
-    if (!isActive || !isLive) return
+    if (SHOW_DEMO_DATA || !isActive) return
+    let active = true
+    const load = async () => {
+      try {
+        const response = await fetch('/api/logs?pageSize=100')
+        if (!response.ok) throw new Error(`HMI server answered ${response.status}`)
+        const result: { data: Array<Omit<LogEntry, 'id'> & { id: number | string }> } = await response.json()
+        if (!active) return
+        setEntries(result.data.map((row) => ({ ...row, id: String(row.id), details: row.details ?? {} })))
+        setLoadError('')
+      } catch (error) {
+        if (active) setLoadError(error instanceof Error ? error.message : 'Could not load the log')
+      }
+    }
+    void load()
+    const timer = isLive ? window.setInterval(() => void load(), 5_000) : undefined
+    return () => {
+      active = false
+      if (timer !== undefined) window.clearInterval(timer)
+    }
+  }, [isActive, isLive])
+
+  useEffect(() => {
+    if (!SHOW_DEMO_DATA || !isActive || !isLive) return
     const timer = window.setInterval(() => {
       const timestamp = new Date().toISOString()
       setEntries((currentEntries) => [
@@ -404,8 +430,8 @@ function LogsView({ isActive, onClose }: LogsViewProps) {
         <div className="logs-export">
           <span>Export filtered</span>
           <div>
-            <button type="button" onClick={exportCsv}><FileSpreadsheet size={16} /> CSV</button>
-            <button type="button" onClick={exportJson}><FileJson2 size={16} /> JSON</button>
+            <button type="button" onClick={exportCsv} {...unavailable}><FileSpreadsheet size={16} /> CSV</button>
+            <button type="button" onClick={exportJson} {...unavailable}><FileJson2 size={16} /> JSON</button>
           </div>
         </div>
       </section>
@@ -466,8 +492,8 @@ function LogsView({ isActive, onClose }: LogsViewProps) {
         {filteredEntries.length === 0 && (
           <div className="logs-empty-state">
             <Activity size={26} />
-            <strong>No log entries found</strong>
-            <span>Try adjusting the date range or filters.</span>
+            <strong>{loadError ? 'Could not load the log' : 'No log entries found'}</strong>
+            <span>{loadError ? `${loadError}. Is the HMI server running?` : 'Try adjusting the date range or filters.'}</span>
           </div>
         )}
       </div>

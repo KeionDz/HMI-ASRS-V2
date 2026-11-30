@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import TransactionDialog from './TransactionDialog'
 import './StorageView.css'
+import { SHOW_DEMO_DATA, unavailable } from '../config/availability'
 
 type SlotStatus = 'available' | 'occupied' | 'post-event' | 'retrieved'
 
@@ -29,7 +30,7 @@ type EventOption = {
   title: string
 }
 
-const events: EventOption[] = [
+const sampleEvents: EventOption[] = [
   { id: 'EVT-000', title: 'Board Retreat' },
   { id: 'EVT-001', title: 'Grand Ballroom Gala' },
   { id: 'EVT-002', title: 'Corporate Summit' },
@@ -37,6 +38,8 @@ const events: EventOption[] = [
   { id: 'EVT-004', title: 'Product Launch' },
   { id: 'EVT-005', title: 'Annual Gala Dinner' },
 ]
+
+const events: EventOption[] = SHOW_DEMO_DATA ? sampleEvents : []
 
 const seeded: Record<
   string,
@@ -128,7 +131,7 @@ const initialSlots: StorageSlot[] = Array.from(
       weight: 0,
       eventId: null,
       description: '',
-      ...seeded[id],
+      ...(SHOW_DEMO_DATA ? seeded[id] : undefined),
     }
   },
 )
@@ -137,7 +140,7 @@ export default function StorageView() {
   const [slots, setSlots] = useState<StorageSlot[]>(initialSlots)
   const [level, setLevel] = useState(1)
   const [selectedId, setSelectedId] = useState<string | null>(
-    'L1-R1-S1',
+    SHOW_DEMO_DATA ? 'L1-R1-S1' : null,
   )
   const [eventContext, setEventContext] = useState('')
   const [manageOpen, setManageOpen] = useState(false)
@@ -282,7 +285,13 @@ export default function StorageView() {
           <span><i className="retrieved" /> Retrieved</span>
         </div>
 
-        <div className="st-grid-area">
+        {!SHOW_DEMO_DATA && (
+          <p className="no-data-yet">
+            Pallet contents are not connected yet. The grey slots show the layout only, not what is stored.
+          </p>
+        )}
+
+        <div className={`st-grid-area${SHOW_DEMO_DATA ? '' : ' not-connected'}`}>
           {[1, 2, 3, 4].map((row) => (
             <section className="st-row" key={row}>
               <small>ROW {row}</small>
@@ -419,7 +428,7 @@ export default function StorageView() {
                 setManageOpen((value) => !value)
                 setNotice('')
               }}
-            >
+             {...unavailable}>
               <ClipboardList size={15} />
               Manage Contents
             </button>
@@ -470,7 +479,7 @@ export default function StorageView() {
                       type="button"
                       className="st-load-btn"
                       onClick={prepareLoad}
-                    >
+                     {...unavailable}>
                       <Upload size={15} />
                       Load Pallet
                     </button>
@@ -495,7 +504,7 @@ export default function StorageView() {
                           type="button"
                           className="st-load-btn"
                           onClick={assignContext}
-                        >
+                         {...unavailable}>
                           <Check size={15} />
                           Assign Selected Event
                         </button>
@@ -510,7 +519,7 @@ export default function StorageView() {
                 type="button"
                 className="st-unassign-btn"
                 onClick={() => setConfirmUnassign(true)}
-              >
+               {...unavailable}>
                 <X size={15} />
                 Unassign Event
               </button>

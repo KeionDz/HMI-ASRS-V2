@@ -6,6 +6,7 @@ import {
   MapPin,
   Wifi,
 } from 'lucide-react'
+import { NOT_CONNECTED, SHOW_DEMO_STATUS } from '../config/availability'
 
 const gateways = [
   { id: 'GW-01', tags: 4 },
@@ -38,13 +39,15 @@ const getBatteryIcon = (percentage: number) => {
 }
 
 export default function AssetsView() {
+  // Release build: the BLE gateways are not connected, so no tag readings are shown.
+  const live = SHOW_DEMO_STATUS
   return (
     <section className="assets-workspace" aria-label="Asset monitoring">
       <div className="gateway-strip">
         {gateways.map((gateway) => (
           <article className="gateway-card" key={gateway.id}>
             <span className="gateway-icon"><Wifi size={17} /></span>
-            <span className="gateway-info"><strong>{gateway.id}</strong><small>{gateway.tags} linked tags · <b>LIVE</b></small></span>
+            <span className="gateway-info"><strong>{gateway.id}</strong><small>{live ? <>{gateway.tags} linked tags · <b>LIVE</b></> : <b className="unknown">{NOT_CONNECTED.toUpperCase()}</b>}</small></span>
           </article>
         ))}
       </div>
@@ -53,7 +56,12 @@ export default function AssetsView() {
         <table className="asset-table">
           <thead><tr><th>Asset ID</th><th>BLE Tag</th><th>Type</th><th>Location</th><th>Gateway</th><th>Battery</th><th>Last Seen</th></tr></thead>
           <tbody>
-            {assets.map((asset) => {
+            {!live && (
+              <tr className="asset-empty">
+                <td colSpan={7}>No tag readings yet · the BLE gateways are not connected</td>
+              </tr>
+            )}
+            {live && assets.map((asset) => {
               const BatteryIcon = getBatteryIcon(asset.battery)
               return (
                 <tr key={asset.id}>

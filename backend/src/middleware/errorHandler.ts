@@ -17,6 +17,18 @@ export const errorHandler: ErrorRequestHandler = (
     return;
   }
 
+  // express.json() rejects a malformed body with a 400-status SyntaxError.
+  // That is the caller's mistake, not a server fault: answer 400, don't log.
+  if (error instanceof SyntaxError && (error as { status?: number }).status === 400) {
+    const message = "Request body is not valid JSON";
+    if (request.originalUrl.startsWith("/api/robot/")) {
+      response.status(400).json({ messageId: null, resultCode: 400, resultMessage: message });
+    } else {
+      response.status(400).json({ error: { message } });
+    }
+    return;
+  }
+
   void log({
     level: "error",
     category: "system",

@@ -1,0 +1,1097 @@
+{
+  "info": {
+    "_postman_id": "53fcbfc4-3fd7-4c3f-a404-1536532c950e",
+    "name": "HMI-ASRS V2 – connection checks",
+    "description": "Checks every connection of the Park Royal HMI: the HMI server, HMI → Mao Yuan ASRS, the ASRS directly, SEER M4 directly, and the robot API that SEER M4 calls. Run the folders in order. Folders marked ⚠ MOVE EQUIPMENT: only with someone standing at the lift / shutter door. Guide: docs/postman/HMI-ASRS-V2-Postman-Guide.pdf",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "1 · HMI server is running",
+      "description": "The backend must be running (npm run dev, or the backend service once it is in the release).",
+      "item": [
+        {
+          "name": "Health",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('status ok', () => pm.expect(pm.response.json().status).to.eql('ok'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{hmiUrl}}/health"
+          }
+        },
+        {
+          "name": "AGV list (from the HMI database)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{hmiUrl}}/api/agv/status"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2 · HMI → ASRS status (read only)",
+      "description": "The HMI asks the Mao Yuan ASRS for statuses. 503 = ASRS_BASE_URL is empty in .env; 502 = the ASRS PC cannot be reached; 504 = no answer within 8 s.",
+      "item": [
+        {
+          "name": "Scissor lift status",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Answer has data', () => pm.expect(pm.response.json()).to.have.property('data'));",
+                  "pm.test('Says whether the lift is safe to move', () => pm.expect(pm.response.json().data).to.have.property('safeToMove'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{hmiUrl}}/api/devices/scissor-lift"
+          }
+        },
+        {
+          "name": "Shutter door status",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Answer has data', () => pm.expect(pm.response.json()).to.have.property('data'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{hmiUrl}}/api/devices/shutter-door"
+          }
+        },
+        {
+          "name": "Main lift status",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Answer has data', () => pm.expect(pm.response.json()).to.have.property('data'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{hmiUrl}}/api/devices/main-lift"
+          }
+        },
+        {
+          "name": "Weight",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Answer has data', () => pm.expect(pm.response.json()).to.have.property('data'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{hmiUrl}}/api/devices/weight"
+          }
+        },
+        {
+          "name": "ASRS profile (free slots per level)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Answer has data', () => pm.expect(pm.response.json()).to.have.property('data'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{hmiUrl}}/api/devices/asrs-profile"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3 · Mao Yuan ASRS directly (read only)",
+      "description": "Calls the ASRS PC without the HMI. Use this when folder 2 fails, to see whether the problem is the ASRS or the HMI.",
+      "item": [
+        {
+          "name": "LiftStatus",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test('Has the agreed envelope (InterId, ResultCode, ResultMessage)', () => { pm.expect(r).to.have.property('InterId'); pm.expect(r).to.have.property('ResultCode'); pm.expect(r).to.have.property('ResultMessage'); });",
+                  "pm.test('ResultCode 0 = OK', () => pm.expect(r.ResultCode).to.eql(0));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{asrsUrl}}/InterfaceLogic/WCSInterface/LiftStatus",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"InterId\": \"{{$guid}}\",\n  \"LiftId\": \"{{liftId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "ShutterDoorStatus",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test('Has the agreed envelope (InterId, ResultCode, ResultMessage)', () => { pm.expect(r).to.have.property('InterId'); pm.expect(r).to.have.property('ResultCode'); pm.expect(r).to.have.property('ResultMessage'); });",
+                  "pm.test('ResultCode 0 = OK', () => pm.expect(r.ResultCode).to.eql(0));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{asrsUrl}}/InterfaceLogic/WCSInterface/ShutterDoorStatus",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"InterId\": \"{{$guid}}\",\n  \"ShutterDoorId\": \"{{shutterDoorId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "MainLiftStatus",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test('Has the agreed envelope (InterId, ResultCode, ResultMessage)', () => { pm.expect(r).to.have.property('InterId'); pm.expect(r).to.have.property('ResultCode'); pm.expect(r).to.have.property('ResultMessage'); });",
+                  "pm.test('ResultCode 0 = OK', () => pm.expect(r.ResultCode).to.eql(0));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{asrsUrl}}/InterfaceLogic/WCSInterface/MainLiftStatus",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"InterId\": \"{{$guid}}\",\n  \"LiftId\": \"{{mainLiftId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Weight",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test('Has the agreed envelope (InterId, ResultCode, ResultMessage)', () => { pm.expect(r).to.have.property('InterId'); pm.expect(r).to.have.property('ResultCode'); pm.expect(r).to.have.property('ResultMessage'); });",
+                  "pm.test('ResultCode 0 = OK', () => pm.expect(r.ResultCode).to.eql(0));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{asrsUrl}}/InterfaceLogic/WCSInterface/Weight",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"InterId\": \"{{$guid}}\",\n  \"SensorId\": \"{{weightSensorId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "ASRSProfile",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test('Has the agreed envelope (InterId, ResultCode, ResultMessage)', () => { pm.expect(r).to.have.property('InterId'); pm.expect(r).to.have.property('ResultCode'); pm.expect(r).to.have.property('ResultMessage'); });",
+                  "pm.test('ResultCode 0 = OK', () => pm.expect(r.ResultCode).to.eql(0));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{asrsUrl}}/InterfaceLogic/WCSInterface/ASRSProfile",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"InterId\": \"{{$guid}}\",\n  \"ASRSId\": \"{{asrsId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4 · SEER M4 directly (read only)",
+      "description": "Needs the app ID and key that the M4 admin creates under Proxy Users (代理用户). 401 = wrong app ID/key.",
+      "item": [
+        {
+          "name": "Ping (are we signed in?)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('M4 knows our app', () => pm.expect(pm.response.json()).to.have.property('id'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "xyy-app-id",
+                "value": "{{m4AppId}}"
+              },
+              {
+                "key": "xyy-app-key",
+                "value": "{{m4AppKey}}"
+              }
+            ],
+            "url": "{{m4Url}}/api/ping"
+          }
+        },
+        {
+          "name": "Scene list (finds the sceneId)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));",
+                  "const scenes = pm.response.json();",
+                  "pm.test('At least one scene', () => pm.expect(scenes).to.be.an('array').that.is.not.empty);",
+                  "scenes.forEach((s) => console.log(`scene ${s.id}  ${s.name}${s.disabled ? '  (disabled)' : ''}`));",
+                  "if (!pm.environment.get('m4SceneId') && scenes.length === 1) { pm.environment.set('m4SceneId', scenes[0].id); console.log('m4SceneId saved to the environment'); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "xyy-app-id",
+                "value": "{{m4AppId}}"
+              },
+              {
+                "key": "xyy-app-key",
+                "value": "{{m4AppKey}}"
+              }
+            ],
+            "url": "{{m4Url}}/api/fleet/scenes/list"
+          }
+        },
+        {
+          "name": "All robots (battery, position, alarms)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));",
+                  "const robots = Object.values(pm.response.json());",
+                  "pm.test('At least one robot', () => pm.expect(robots).to.not.be.empty);",
+                  "robots.forEach((r) => console.log(`${r.name}: online=${r.online} battery=${Math.round((r.battery ?? 0) * 100)}% charging=${r.charging} point=${r.p} alarms=${(r.alarms || []).length}`));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "xyy-app-id",
+                "value": "{{m4AppId}}"
+              },
+              {
+                "key": "xyy-app-key",
+                "value": "{{m4AppKey}}"
+              }
+            ],
+            "url": "{{m4Url}}/api/fleet/robots/all-all?sceneId={{m4SceneId}}"
+          }
+        },
+        {
+          "name": "One robot: current point",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Has a point name', () => pm.expect(pm.response.json()).to.have.property('pointName'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "xyy-app-id",
+                "value": "{{m4AppId}}"
+              },
+              {
+                "key": "xyy-app-key",
+                "value": "{{m4AppKey}}"
+              }
+            ],
+            "url": "{{m4Url}}/api/fleet/robots/query-point?sceneId={{m4SceneId}}&robotName={{m4RobotName}}"
+          }
+        },
+        {
+          "name": "Alarms",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Alarm list', () => pm.expect(pm.response.json()).to.be.an('array'));",
+                  "pm.response.json().forEach((a) => console.log(`${a.level} ${a.group}/${a.code}: ${a.message} (x${a.count})`));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "xyy-app-id",
+                "value": "{{m4AppId}}"
+              },
+              {
+                "key": "xyy-app-key",
+                "value": "{{m4AppKey}}"
+              }
+            ],
+            "url": "{{m4Url}}/api/alarm/list-item"
+          }
+        },
+        {
+          "name": "Alarm groups",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Group list', () => pm.expect(pm.response.json()).to.be.an('array'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "xyy-app-id",
+                "value": "{{m4AppId}}"
+              },
+              {
+                "key": "xyy-app-key",
+                "value": "{{m4AppKey}}"
+              }
+            ],
+            "url": "{{m4Url}}/api/alarm/list-group"
+          }
+        }
+      ]
+    },
+    {
+      "name": "5 · Robot API: SEER M4 → HMI (no movement)",
+      "description": "What SEER M4 calls on the HMI, on the robot port (robotApiUrl, port 8090 in the release). Needs ROBOT_API_KEYS in the HMI .env and the same key in robotApiKey. Heartbeat and event write test values for the robot; use them before the real robots are connected.",
+      "item": [
+        {
+          "name": "Robot port answers (health)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('status ok', () => pm.expect(pm.response.json().status).to.eql('ok'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{robotApiUrl}}/health"
+          }
+        },
+        {
+          "name": "Robot port refuses operator routes (404)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Operator routes are not on the robot port', () => pm.expect(pm.response.code).to.be.oneOf([404]));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{robotApiUrl}}/api/devices/scissor-lift",
+            "description": "Release only: the robot port serves /api/robot/v1 and /health and nothing else. On a developer PC (robotApiUrl = the backend itself) this request answers 200 or 503 instead and fails; that is expected there."
+          }
+        },
+        {
+          "name": "Wrong key is refused (401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('401 for a wrong key', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "wrong-key-for-testing-only"
+              }
+            ],
+            "url": "{{robotApiUrl}}/api/robot/v1/scissor-lift?robotId={{robotId}}"
+          }
+        },
+        {
+          "name": "Scissor lift status (robot view)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('resultCode 0', () => pm.expect(pm.response.json().resultCode).to.eql(0));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{robotApiKey}}"
+              }
+            ],
+            "url": "{{robotApiUrl}}/api/robot/v1/scissor-lift?robotId={{robotId}}"
+          }
+        },
+        {
+          "name": "Shutter door status (robot view)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('resultCode 0', () => pm.expect(pm.response.json().resultCode).to.eql(0));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{robotApiKey}}"
+              }
+            ],
+            "url": "{{robotApiUrl}}/api/robot/v1/shutter-door?robotId={{robotId}}"
+          }
+        },
+        {
+          "name": "Heartbeat (test values)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('resultCode 0', () => pm.expect(pm.response.json().resultCode).to.eql(0));",
+                  "pm.test('HMI stored the location', () => pm.expect(pm.response.json().data.robot.location).to.eql('POSTMAN-TEST'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{robotApiKey}}"
+              }
+            ],
+            "url": "{{robotApiUrl}}/api/robot/v1/heartbeat",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"robotId\": \"{{robotId}}\",\n  \"battery\": 80,\n  \"charging\": false,\n  \"location\": \"POSTMAN-TEST\",\n  \"alarms\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Event: arrived (test)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('eventMessageId', 'postman-event-' + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('resultCode 0', () => pm.expect(pm.response.json().resultCode).to.eql(0));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{robotApiKey}}"
+              }
+            ],
+            "url": "{{robotApiUrl}}/api/robot/v1/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"messageId\": \"{{eventMessageId}}\",\n  \"robotId\": \"{{robotId}}\",\n  \"event\": \"arrived\",\n  \"location\": \"POSTMAN-TEST\",\n  \"details\": {\n    \"source\": \"postman\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "6 · ⚠ MOVE EQUIPMENT – HMI → ASRS",
+      "description": "Moves the scissor lift and the shutter door. Only with someone at the equipment and the area clear. 200 = accepted, 409 = refused by the ASRS (the message says why). Both prove the connection works.",
+      "item": [
+        {
+          "name": "Scissor lift UP",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Equipment answered: 200 accepted or 409 refused', () => pm.expect(pm.response.code).to.be.oneOf([200, 409]));",
+                  "const d = pm.response.json().data || {};",
+                  "console.log(`accepted=${d.accepted} code=${d.resultCode} message=${d.resultMessage} interId=${d.interId}`);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{hmiUrl}}/api/devices/scissor-lift/up",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"actor\": \"postman-test\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Scissor lift DOWN",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Equipment answered: 200 accepted or 409 refused', () => pm.expect(pm.response.code).to.be.oneOf([200, 409]));",
+                  "const d = pm.response.json().data || {};",
+                  "console.log(`accepted=${d.accepted} code=${d.resultCode} message=${d.resultMessage} interId=${d.interId}`);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{hmiUrl}}/api/devices/scissor-lift/down",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"actor\": \"postman-test\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Shutter door OPEN",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Equipment answered: 200 accepted or 409 refused', () => pm.expect(pm.response.code).to.be.oneOf([200, 409]));",
+                  "const d = pm.response.json().data || {};",
+                  "console.log(`accepted=${d.accepted} code=${d.resultCode} message=${d.resultMessage} interId=${d.interId}`);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{hmiUrl}}/api/devices/shutter-door/open",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"actor\": \"postman-test\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Shutter door CLOSE",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Equipment answered: 200 accepted or 409 refused', () => pm.expect(pm.response.code).to.be.oneOf([200, 409]));",
+                  "const d = pm.response.json().data || {};",
+                  "console.log(`accepted=${d.accepted} code=${d.resultCode} message=${d.resultMessage} interId=${d.interId}`);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{hmiUrl}}/api/devices/shutter-door/close",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"actor\": \"postman-test\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "7 · ⚠ MOVE EQUIPMENT – robot API",
+      "description": "As SEER M4 would move the lift. The second request repeats the same messageId: the HMI must answer from memory and NOT move the lift again.",
+      "item": [
+        {
+          "name": "Robot: scissor lift UP",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('liftMessageId', 'postman-lift-' + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('ASRS answered: 200 accepted or 409 refused', () => pm.expect(pm.response.code).to.be.oneOf([200, 409]));",
+                  "pm.collectionVariables.set('liftFirstCode', String(pm.response.json().resultCode));",
+                  "console.log(pm.response.json().resultMessage);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{robotApiKey}}"
+              }
+            ],
+            "url": "{{robotApiUrl}}/api/robot/v1/scissor-lift/up",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"messageId\": \"{{liftMessageId}}\",\n  \"robotId\": \"{{robotId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Robot: same messageId again (must not move)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Answered from memory (Idempotent-Replay: true)', () => pm.expect(pm.response.headers.get('Idempotent-Replay')).to.eql('true'));",
+                  "pm.test('Same answer as the first time', () => pm.expect(String(pm.response.json().resultCode)).to.eql(pm.collectionVariables.get('liftFirstCode')));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{robotApiKey}}"
+              }
+            ],
+            "url": "{{robotApiUrl}}/api/robot/v1/scissor-lift/up",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"messageId\": \"{{liftMessageId}}\",\n  \"robotId\": \"{{robotId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Robot: scissor lift DOWN",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('downMessageId', 'postman-lift-' + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('ASRS answered: 200 accepted or 409 refused', () => pm.expect(pm.response.code).to.be.oneOf([200, 409]));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{robotApiKey}}"
+              }
+            ],
+            "url": "{{robotApiUrl}}/api/robot/v1/scissor-lift/down",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"messageId\": \"{{downMessageId}}\",\n  \"robotId\": \"{{robotId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "8 · What the HMI recorded",
+      "description": "Every command is written to the HMI log with the full request and answer.",
+      "item": [
+        {
+          "name": "Log: ASRS commands",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{hmiUrl}}/api/logs?source=asrs-interface&pageSize=20"
+          }
+        },
+        {
+          "name": "Log: robot API",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{hmiUrl}}/api/logs?source=robot-api&pageSize=20"
+          }
+        },
+        {
+          "name": "Robot events received",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{hmiUrl}}/api/agv/robot-events?limit=20"
+          }
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "liftMessageId",
+      "value": ""
+    },
+    {
+      "key": "liftFirstCode",
+      "value": ""
+    }
+  ]
+}

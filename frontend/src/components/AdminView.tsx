@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Archive, Box, Plus, Settings2, Trash2, X } from 'lucide-react'
 
 import './AdminView.css'
+import { SHOW_DEMO_DATA, unavailable } from '../config/availability'
 
 type AdminViewProps = {
   onClose: () => void
@@ -17,13 +18,17 @@ const initialItems = [
 ]
 
 function AdminView({ onClose }: AdminViewProps) {
-  const [eventTypes, setEventTypes] = useState(initialEventTypes)
-  const [items, setItems] = useState(initialItems)
-  const [checklists, setChecklists] = useState<Record<string, string[]>>({
-    Corporate: ['Banquet table', 'Stacking chair', 'AV equipment'],
-    Gala: ['Banquet table', 'Stacking chair', 'Linen cart'],
-    Wedding: ['Stacking chair', 'Stage riser', 'Linen cart'],
-  })
+  const [eventTypes, setEventTypes] = useState<string[]>(SHOW_DEMO_DATA ? initialEventTypes : [])
+  const [items, setItems] = useState<string[]>(SHOW_DEMO_DATA ? initialItems : [])
+  const [checklists, setChecklists] = useState<Record<string, string[]>>(
+    SHOW_DEMO_DATA
+      ? {
+          Corporate: ['Banquet table', 'Stacking chair', 'AV equipment'],
+          Gala: ['Banquet table', 'Stacking chair', 'Linen cart'],
+          Wedding: ['Stacking chair', 'Stage riser', 'Linen cart'],
+        }
+      : {},
+  )
   const [eventTypeInput, setEventTypeInput] = useState('')
   const [itemInput, setItemInput] = useState('')
   const [storage, setStorage] = useState({
@@ -108,9 +113,10 @@ function AdminView({ onClose }: AdminViewProps) {
               value={eventTypeInput}
               onChange={(event) => setEventTypeInput(event.target.value)}
             />
-            <button type="submit" className="admin-primary-button"><Plus size={17} /> Add type</button>
+            <button type="submit" className="admin-primary-button" {...unavailable}><Plus size={17} /> Add type</button>
           </form>
           <div className="admin-type-list">
+            {eventTypes.length === 0 && <p className="no-data-yet">No event types yet.</p>}
             {eventTypes.map((type) => (
               <div className="admin-type-row" key={type}>
                 <span><i />{type}</span>
@@ -126,7 +132,7 @@ function AdminView({ onClose }: AdminViewProps) {
                       return remaining
                     })
                   }}
-                >
+                 {...unavailable}>
                   <Trash2 size={16} /><span>Remove</span>
                 </button>
               </div>
@@ -156,9 +162,10 @@ function AdminView({ onClose }: AdminViewProps) {
               value={itemInput}
               onChange={(event) => setItemInput(event.target.value)}
             />
-            <button type="submit" className="admin-primary-button"><Plus size={17} /> Add item</button>
+            <button type="submit" className="admin-primary-button" {...unavailable}><Plus size={17} /> Add item</button>
           </form>
           <div className="admin-item-list">
+            {items.length === 0 && <p className="no-data-yet">No inventory items yet.</p>}
             {items.map((item) => (
               <div className="admin-item-chip" key={item}>
                 <span>{item}</span>
@@ -166,7 +173,7 @@ function AdminView({ onClose }: AdminViewProps) {
                   type="button"
                   aria-label={`Remove ${item}`}
                   onClick={() => removeItem(item)}
-                >
+                 {...unavailable}>
                   <X size={15} />
                 </button>
               </div>

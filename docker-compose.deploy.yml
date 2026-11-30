@@ -1,0 +1,111 @@
+# ═══════════════════════════════════════════════════════════════════════════
+#  HMI-ASRS V2 - client PC deployment (screen + backend + PostgreSQL).
+#
+#  Every service uses `image:` with NO `build:` key, so the client PC never
+#  builds anything and needs no source tree. The images arrive in the release
+#  folder's .tar and are loaded by start-hmi.bat (same scheme as ASRS V3).
+#
+#  Shipped as docker-compose.yml inside the release folder.
+#
+#  The project name and container names are pinned and prefixed "hmi-v2" so
+#  they can never collide with the V3 stack (asrs-postgres, asrs-frontend) or
+#  the V2 development database if they ever share a machine.
+# ═══════════════════════════════════════════════════════════════════════════
+
+name: hmi_asrs_v2
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: hmi-v2-postgres
+    environment:
+      # Read only when Postgres initialises an EMPTY data directory. Changing
+      # POSTGRES_PASSWORD later does not change an existing database's password.
+      POSTGRES_USER: ${POSTGRES_USER:-asrs_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-asrs_db}
+    ports:
+      # Local machine only. Nothing on the network can reach the database.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+  backend:
+    # The HMI server: operator API, robot API for SEER M4, Mao Yuan ASRS
+    # client. Applies database migrations on start (docker-entrypoint.sh).
+    # Not published itself: nginx in the frontend container is the only way
+    # in, which keeps the operator routes off the network.
+    image: hmi-asrs-v2-backend:${HMI_VERSION:-latest}
+    container_name: hmi-v2-backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PORT: "3000"
+      HMI_VERSION: ${HMI_VERSION:-latest}
+      TZ: ${TZ:-Asia/Manila}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-asrs_user}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-asrs_db}
+      # Robot API (/api/robot/v1) for SEER M4. Empty = the robot API is off.
+      ROBOT_API_KEYS: ${ROBOT_API_KEYS:-}
+      ROBOT_API_PUBLIC_URL: ${ROBOT_API_PUBLIC_URL:-}
+      ROBOT_API_PORT: ${ROBOT_API_PORT:-8090}
+      # This PC's IPv4 addresses, detected by start-hmi.bat (developer panel).
+      HMI_HOST_IPS: ${HMI_HOST_IPS:-}
+      # Mao Yuan ASRS. Empty ASRS_BASE_URL = lift/shutter/status calls answer 503.
+      ASRS_BASE_URL: ${ASRS_BASE_URL:-}
+      ASRS_TIMEOUT_MS: ${ASRS_TIMEOUT_MS:-8000}
+      ASRS_SCISSOR_LIFT_ID: ${ASRS_SCISSOR_LIFT_ID:-LIFT-001}
+      ASRS_MAIN_LIFT_ID: ${ASRS_MAIN_LIFT_ID:-LIFT-001}
+      ASRS_SHUTTER_DOOR_ID: ${ASRS_SHUTTER_DOOR_ID:-DOOR-001}
+      ASRS_ID: ${ASRS_ID:-ASRS-001}
+      ASRS_WEIGHT_SENSOR_ID: ${ASRS_WEIGHT_SENSOR_ID:-WS-001}
+      DEV_PANEL_ENABLED: ${DEV_PANEL_ENABLED:-true}
+      ASSETS_MQTT_URL: ${ASSETS_MQTT_URL:-}
+      ASSETS_MQTT_USERNAME: ${ASSETS_MQTT_USERNAME:-}
+      ASSETS_MQTT_PASSWORD: ${ASSETS_MQTT_PASSWORD:-}
+      SCHEDULE_EXECUTOR_ENABLED: ${SCHEDULE_EXECUTOR_ENABLED:-false}
+      EVENT_CSV_INBOX: /data/event-inbox
+    volumes:
+      # Event CSV files dropped here are imported (data\event-inbox in the
+      # release folder).
+      - ./data/event-inbox:/data/event-inbox
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/health >/dev/null 2>&1 || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+
+  frontend:
+    # HMI_VERSION is set by start-hmi.bat from VERSION.txt, so the compose file
+    # and the loaded image archive can never drift apart.
+    image: hmi-asrs-v2-frontend:${HMI_VERSION:-latest}
+    container_name: hmi-v2-frontend
+    ports:
+      # The touchscreen opens the HMI on this same PC, so it is bound to
+      # localhost. Set HMI_BIND=0.0.0.0 in .env to allow other devices.
+      - "${HMI_BIND:-127.0.0.1}:${HMI_PORT:-8080}:80"
+      # Robot API for SEER M4 on the network: only /api/robot/v1 and /health
+      # are served on this port (frontend/nginx.conf), with an API key.
+      - "${ROBOT_API_BIND:-0.0.0.0}:${ROBOT_API_PORT:-8090}:8090"
+    depends_on:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/ || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    restart: unless-stopped
+
+volumes:
+  # Holds the HMI database on this PC. Never `docker compose down -v`.
+  pgdata:

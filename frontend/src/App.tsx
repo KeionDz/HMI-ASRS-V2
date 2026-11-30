@@ -20,6 +20,7 @@ import {
 
 import AgvView from './components/AgvView'
 import AdminView from './components/AdminView'
+import DevPanel from './components/DevPanel'
 import AssetsView from './components/AssetsView'
 import EventsView from './components/EventsView'
 import LogsView from './components/LogsView'
@@ -35,6 +36,7 @@ import mheLogoLight from './logos/mhe-logo-lightmode.png'
 import ewaLogo from './logos/ewa-no-bg.png'
 
 import './App.css'
+import { ACTIONS_AVAILABLE, NO_DATA_YET, NOT_CONNECTED, SHOW_DEMO_DATA, SHOW_DEMO_STATUS, unavailable } from './config/availability'
 
 const events = [
   {
@@ -245,7 +247,7 @@ function App() {
   const [liftLevel, setLiftLevel] = useState(initialLiftData.currentLevelId)
   const [liftTargetLevel, setLiftTargetLevel] = useState<number | null>(null)
   const [liftEmergencyStopped, setLiftEmergencyStopped] = useState(false)
-  const [scheduleTasks, setScheduleTasks] = useState(initialScheduleTasks)
+  const [scheduleTasks, setScheduleTasks] = useState<ScheduleTask[]>(SHOW_DEMO_DATA ? initialScheduleTasks : [])
   const liftMoveTimer = useRef<number | null>(null)
   const currentContent = sectionCopy[activeSection]
 
@@ -343,15 +345,11 @@ function App() {
           className="system-links"
           aria-label="System connectivity"
         >
-          <span>
-            <i /> ASRS <b>Online</b>
-          </span>
-          <span>
-            <i /> Scissor Lift <b>Online</b>
-          </span>
-          <span>
-            <i /> AGV <b>Online</b>
-          </span>
+          {['ASRS', 'Scissor Lift', 'AGV'].map((system) => (
+            <span key={system} className={SHOW_DEMO_STATUS ? undefined : 'not-connected'}>
+              <i /> {system} <b>{SHOW_DEMO_STATUS ? 'Online' : NOT_CONNECTED}</b>
+            </span>
+          ))}
         </div>
 
         <div className="top-actions">
@@ -406,11 +404,17 @@ function App() {
             onClick={() => setDialog('User Menu')}
             aria-label="Open user menu"
             title="User menu"
-          >
+           {...unavailable}>
             <ChevronDown size={16} />
           </button>
         </div>
       </header>
+
+      {!ACTIONS_AVAILABLE && (
+        <div className="preview-notice" role="status">
+          Preview · Controls are turned off until the HMI is connected to the equipment
+        </div>
+      )}
 
       <div className="system-screen-host" hidden={systemScreen !== 'admin'}>
         <AdminView onClose={() => setSystemScreen('dashboard')} />
@@ -575,7 +579,7 @@ function App() {
                     <button
                       type="button"
                       onClick={() => setDialog('Pallet Review')}
-                    >
+                     {...unavailable}>
                       <span>01</span>
                       Review pallets
                     </button>
@@ -585,7 +589,7 @@ function App() {
                       onClick={() =>
                         setDialog('Equipment Assignment')
                       }
-                    >
+                     {...unavailable}>
                       <span>02</span>
                       Assign equipment
                     </button>
@@ -595,7 +599,7 @@ function App() {
                       onClick={() =>
                         setDialog('Delivery Arrangement')
                       }
-                    >
+                     {...unavailable}>
                       <span>03</span>
                       Arrange delivery
                     </button>
@@ -677,7 +681,7 @@ function App() {
                     <button
                       type="button"
                       onClick={() => setDialog('Shift Log')}
-                    >
+                     {...unavailable}>
                       View all (6)
                     </button>
                   </div>
@@ -697,31 +701,31 @@ function App() {
       {/* FOOTER */}
       <footer className="status-footer">
         <div className="status-main">
-          <div className="facility-status">
+          <div className={`facility-status${SHOW_DEMO_STATUS ? '' : ' not-connected'}`}>
             <i />
             <span>
               <small>SYSTEM STATUS</small>
-              <strong>Facility Operational</strong>
+              <strong>{SHOW_DEMO_STATUS ? 'Facility Operational' : NOT_CONNECTED}</strong>
             </span>
           </div>
 
           <div className="footer-metric available">
-            <strong>96</strong>
+            <strong>{SHOW_DEMO_STATUS ? 96 : '—'}</strong>
             <span>Available</span>
           </div>
 
           <div className="footer-metric">
-            <strong>0</strong>
+            <strong>{SHOW_DEMO_STATUS ? 0 : '—'}</strong>
             <span>Occupied</span>
           </div>
 
           <div className="footer-metric">
-            <strong>0</strong>
+            <strong>{SHOW_DEMO_STATUS ? 0 : '—'}</strong>
             <span>Reserved</span>
           </div>
 
           <div className="footer-metric">
-            <strong>0</strong>
+            <strong>{SHOW_DEMO_STATUS ? 0 : '—'}</strong>
             <span>Alerts</span>
           </div>
 
@@ -731,10 +735,10 @@ function App() {
             }`}
             type="button"
             onClick={() => setDialog('Cameras')}
-          >
+           {...unavailable}>
             <Camera size={15} />
             <span>Cameras</span>
-            <small>4</small>
+            {SHOW_DEMO_STATUS && <small>4</small>}
           </button>
 
           <button
@@ -743,10 +747,10 @@ function App() {
             }`}
             type="button"
             onClick={() => setDialog('Shift Log')}
-          >
+           {...unavailable}>
             <Activity size={15} />
             <span>Shift Log</span>
-            <small>31</small>
+            {SHOW_DEMO_STATUS && <small>31</small>}
           </button>
         </div>
 
@@ -794,7 +798,8 @@ function App() {
               </header>
 
               <div className="activity-list">
-                {shiftActivity.map((entry) => (
+                {!SHOW_DEMO_DATA && <p className="no-data-yet">{NO_DATA_YET}</p>}
+                {(SHOW_DEMO_DATA ? shiftActivity : []).map((entry) => (
                   <article
                     className={`activity-entry${
                       entry.failed ? ' failed' : ''
@@ -831,8 +836,9 @@ function App() {
                 </button>
               </header>
 
+              {!SHOW_DEMO_DATA && <p className="no-data-yet">No cameras are connected yet.</p>}
               <div className="cctv-grid">
-                {cameraFeeds.map((feed) => (
+                {(SHOW_DEMO_DATA ? cameraFeeds : []).map((feed) => (
                   <article
                     className="cctv-feed"
                     key={feed}
@@ -902,6 +908,7 @@ function App() {
         </div>
       )}
       </div>
+      <DevPanel />
     </main>
   )
 }

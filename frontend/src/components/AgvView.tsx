@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { BatteryCharging, Bot, MapPin, Shuffle, Zap } from 'lucide-react'
 import TransactionDialog from './TransactionDialog'
+import { NOT_CONNECTED, SHOW_DEMO_STATUS, unavailable } from '../config/availability'
 
 type Robot = {
   id: string
@@ -18,6 +19,8 @@ const initialRobots: Robot[] = [
 
 export default function AgvView() {
   const [robots, setRobots] = useState(initialRobots)
+  // Release build: the robots are not connected, so no status, battery or task is shown.
+  const live = SHOW_DEMO_STATUS
   const [dispatchMode, setDispatchMode] = useState<'auto' | 'specify'>('auto')
   const [selectedBallroom, setSelectedBallroom] = useState<string | null>(null)
   const [selectedRobotId, setSelectedRobotId] = useState<string | null>(null)
@@ -59,29 +62,33 @@ export default function AgvView() {
           <div className="robot-heading">
             <div className="robot-identity">
               <span className={`robot-icon robot-icon-${index}`}><Bot size={25} /></span>
-              <span><span className="eyebrow">{robot.id.toUpperCase()} · AUTONOMOUS TRANSPORT</span><strong>{robot.name}</strong><small>{robot.task ?? 'No active task'}</small></span>
+              <span><span className="eyebrow">{robot.id.toUpperCase()} · AUTONOMOUS TRANSPORT</span><strong>{robot.name}</strong><small>{live ? robot.task ?? 'No active task' : 'Status not available'}</small></span>
             </div>
-            <span className={`robot-state ${robot.inProgress ? 'state-progress' : robot.charging ? 'state-charging' : 'state-idle'}`}>
-              {robot.inProgress ? 'IN PROGRESS' : robot.charging ? 'CHARGING' : 'IDLE'}
-            </span>
+            {live ? (
+              <span className={`robot-state ${robot.inProgress ? 'state-progress' : robot.charging ? 'state-charging' : 'state-idle'}`}>
+                {robot.inProgress ? 'IN PROGRESS' : robot.charging ? 'CHARGING' : 'IDLE'}
+              </span>
+            ) : (
+              <span className="robot-state state-unknown">{NOT_CONNECTED.toUpperCase()}</span>
+            )}
           </div>
 
           <div className="robot-details">
             <section className="battery-card">
-              <div className="battery-heading"><span className="eyebrow">BATTERY</span><strong>{robot.battery}%</strong></div>
-              <div className="battery-track"><span style={{ width: `${robot.battery}%` }} /></div>
+              <div className="battery-heading"><span className="eyebrow">BATTERY</span><strong>{live ? `${robot.battery}%` : '—'}</strong></div>
+              <div className="battery-track"><span style={{ width: `${live ? robot.battery : 0}%` }} /></div>
               <div className="battery-scale"><span>0%</span><span>100%</span></div>
             </section>
             <div className="robot-status-grid">
-              <div className={`robot-status-card${robot.charging ? ' is-charging' : ''}`}><i /><span><small>Charging</small><strong>{robot.charging ? 'Yes' : 'No'}</strong></span></div>
-              <div className={`robot-status-card${robot.inProgress ? ' is-progress' : ''}`}><i /><span><small>In Progress</small><strong>{robot.inProgress ? 'Yes' : 'No'}</strong></span></div>
-              <div className={`robot-status-card${!robot.charging && !robot.inProgress ? ' is-idle' : ''}`}><i /><span><small>Idle</small><strong>{!robot.charging && !robot.inProgress ? 'Yes' : 'No'}</strong></span></div>
+              <div className={`robot-status-card${live && robot.charging ? ' is-charging' : ''}`}><i /><span><small>Charging</small><strong>{!live ? '—' : robot.charging ? 'Yes' : 'No'}</strong></span></div>
+              <div className={`robot-status-card${live && robot.inProgress ? ' is-progress' : ''}`}><i /><span><small>In Progress</small><strong>{!live ? '—' : robot.inProgress ? 'Yes' : 'No'}</strong></span></div>
+              <div className={`robot-status-card${live && !robot.charging && !robot.inProgress ? ' is-idle' : ''}`}><i /><span><small>Idle</small><strong>{!live ? '—' : !robot.charging && !robot.inProgress ? 'Yes' : 'No'}</strong></span></div>
             </div>
           </div>
 
           <div className="robot-actions">
-            <button className="robot-command" type="button" onClick={() => updateRobotStatus(robot.id)} disabled={robot.inProgress && !robot.task}>
-              {robot.inProgress ? 'Complete Pallet Run' : robot.charging ? 'Release to Standby' : <><BatteryCharging size={15} /> Send to Charger</>}
+            <button className="robot-command" type="button" onClick={() => updateRobotStatus(robot.id)} disabled={robot.inProgress && !robot.task} {...unavailable}>
+              {live && robot.inProgress ? 'Complete Pallet Run' : live && robot.charging ? 'Release to Standby' : <><BatteryCharging size={15} /> Send to Charger</>}
             </button>
           </div>
         </article>
@@ -99,7 +106,7 @@ export default function AgvView() {
         {dispatchMode === 'specify' && <section className="dispatch-section robot-picker">
           <span className="eyebrow">SELECT ROBOT</span>
           <div className="picker-robots">
-            {robots.map((robot) => <button type="button" key={robot.id} className={selectedRobotId === robot.id ? 'picked' : ''} onClick={() => setSelectedRobotId(robot.id)} disabled={robot.charging || robot.inProgress}><Bot size={14} />{robot.name}<small>{robot.charging ? 'Charging' : robot.inProgress ? 'Busy' : 'Idle'}</small></button>)}
+            {robots.map((robot) => <button type="button" key={robot.id} className={selectedRobotId === robot.id ? 'picked' : ''} onClick={() => setSelectedRobotId(robot.id)} disabled={live && (robot.charging || robot.inProgress)}><Bot size={14} />{robot.name}<small>{!live ? '—' : robot.charging ? 'Charging' : robot.inProgress ? 'Busy' : 'Idle'}</small></button>)}
           </div>
         </section>}
 
@@ -108,12 +115,12 @@ export default function AgvView() {
           {['Ballroom A', 'Ballroom B'].map((ballroom) => <button className={`ballroom-option${selectedBallroom === ballroom ? ' picked' : ''}`} type="button" key={ballroom} onClick={() => { setSelectedBallroom(ballroom); setDispatchMessage('') }}><MapPin size={15} /><span>{ballroom}</span></button>)}
         </section>
 
-        <button className="dispatch-submit" type="button" disabled={!selectedBallroom || (dispatchMode === 'specify' && (!selectedRobotId || !robots.some((robot) => robot.id === selectedRobotId && !robot.charging && !robot.inProgress))) || !robots.some((robot) => !robot.charging && !robot.inProgress)} onClick={dispatchRobot}><Zap size={16} />Dispatch Robot</button>
+        <button className="dispatch-submit" type="button" disabled={!selectedBallroom || (dispatchMode === 'specify' && (!selectedRobotId || !robots.some((robot) => robot.id === selectedRobotId && !robot.charging && !robot.inProgress))) || !robots.some((robot) => !robot.charging && !robot.inProgress)} onClick={dispatchRobot} {...unavailable}><Zap size={16} />Dispatch Robot</button>
         <p className={`dispatch-message${dispatchMessage ? ' visible' : ''}`} aria-live="polite">{dispatchMessage || 'One pallet per run · storage to ballroom and back'}</p>
 
         <section className="subsystem-health">
           <strong>Subsystem Health</strong>
-          {['ASRS', 'Scissor Lift', 'AGV'].map((system) => <div className="health-row" key={system}><span><i />{system}</span><b>OK</b></div>)}
+          {['ASRS', 'Scissor Lift', 'AGV'].map((system) => <div className={`health-row${live ? '' : ' unknown'}`} key={system}><span><i />{system}</span><b>{live ? 'OK' : NOT_CONNECTED.toUpperCase()}</b></div>)}
         </section>
       </aside>
 

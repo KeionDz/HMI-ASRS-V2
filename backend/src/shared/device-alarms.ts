@@ -108,7 +108,10 @@ export function parseDeviceAlarm(value: unknown): DeviceAlarmInput {
   };
 }
 
-export async function ingestDeviceAlarm(value: unknown): Promise<{
+export async function ingestDeviceAlarm(
+  value: unknown,
+  actor = "mqtt",
+): Promise<{
   changed: boolean;
   alarm: DeviceAlarmInput;
 }> {
@@ -184,7 +187,7 @@ export async function ingestDeviceAlarm(value: unknown): Promise<{
           source: alarm.deviceId.startsWith("agv-")
             ? "agv"
             : alarm.deviceId,
-          actor: "mqtt",
+          actor,
           message: `Device alarm ${action}: ${alarm.code}`,
           details: {
             ...alarm,

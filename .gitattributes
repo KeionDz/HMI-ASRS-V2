@@ -1,0 +1,4 @@
+# Shell scripts run inside Linux containers: keep LF line endings.
+*.sh text eol=lf
+# cmd.exe reads batch files most reliably with CRLF line endings.
+*.bat text eol=crlf

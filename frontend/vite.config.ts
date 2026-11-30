@@ -8,4 +8,12 @@ export default defineConfig({
     react(),
     babel({ presets: [reactCompilerPreset()] })
   ],
+  // `npm run dev` talks to the backend from `cd backend && npm run dev`. The
+  // release does the same through nginx (frontend/nginx.conf).
+  server: {
+    proxy: {
+      '/api': 'http://localhost:3000',
+      '/health': 'http://localhost:3000',
+    },
+  },
 })

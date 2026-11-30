@@ -846,3 +846,52 @@ button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
   .shutter-curtain,
   .transaction-progress-track span { transition-duration: .01ms !important; }
 }
+
+/* Functions not connected yet (src/config/availability.ts): shown, but not usable. */
+.preview-notice {
+  flex: 0 0 auto;
+  padding: 6px 24px;
+  color: #1b1200;
+  background: var(--amber);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: .02em;
+  text-align: center;
+}
+[data-unavailable] {
+  opacity: .4 !important;
+  cursor: not-allowed !important;
+  filter: grayscale(.8);
+}
+[data-unavailable]:hover,
+[data-unavailable]:active { transform: none !important; }
+
+/* "Not connected" device status (src/config/availability.ts, SHOW_DEMO_STATUS). */
+.system-links .not-connected i,
+.facility-status.not-connected i,
+.lift-health-row.unknown i,
+.health-row.unknown i,
+.equipment-state.unknown i { background: var(--faint) !important; box-shadow: none !important; }
+.system-links .not-connected b,
+.facility-status.not-connected strong,
+.equipment-state.unknown,
+.gateway-info small b.unknown,
+.reading-unknown { color: var(--muted) !important; }
+.lift-health-row.unknown b,
+.health-row.unknown b,
+.state-unknown { color: var(--muted); background: var(--surface-raised); }
+.shutter-illustration.unknown { opacity: .25; }
+.asset-empty td { padding: 40px 16px; color: var(--muted); text-align: center; }
+
+/* Release builds start without sample records (SHOW_DEMO_DATA). */
+.no-data-yet {
+  margin: 8px 0;
+  padding: 14px 16px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: center;
+}
+.st-grid-area.not-connected .st-slot { filter: grayscale(1); opacity: .45; }

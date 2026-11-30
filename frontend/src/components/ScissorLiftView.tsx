@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ChevronDown, ChevronUp, Layers3, OctagonAlert, Play, X } from 'lucide-react'
+import { NOT_CONNECTED, SHOW_DEMO_STATUS, unavailable } from '../config/availability'
 
 export type LiftLevel = {
   id: number
@@ -55,7 +56,11 @@ export default function ScissorLiftView({
   const targetLevel = data.levels.find((level) => level.id === movingToLevelId)
   const movingDirection = movingToLevelId !== null && movingToLevelId > data.currentLevelId ? 'up' : 'down'
   const movementLabel = commandPending && targetLevel ? `Moving ${movingDirection} to ${targetLevel.name}…` : null
-  const activeFault: LiftFault | null = !data.online
+  // In a release build the lift is not connected: show no state, and no made-up fault.
+  const live = SHOW_DEMO_STATUS
+  const activeFault: LiftFault | null = !live
+    ? null
+    : !data.online
     ? {
         code: -2,
         title: 'Critical system error',
@@ -84,9 +89,9 @@ export default function ScissorLiftView({
     <section className="lift-workspace" aria-label="Scissor lift controls">
       <section className="lift-stage" aria-live="polite">
         <header className="lift-stage-heading">
-          <span className="eyebrow">SCISSOR LIFT · {data.unitId} · {data.mode}</span>
-          <h1 className={movementLabel ? 'lift-moving-status' : ''}>{movementLabel ?? `At ${data.positionLabel}`}</h1>
-          {data.emergencyStopped
+          <span className="eyebrow">SCISSOR LIFT · {data.unitId} · {live ? data.mode : NOT_CONNECTED.toUpperCase()}</span>
+          <h1 className={movementLabel ? 'lift-moving-status' : ''}>{live ? (movementLabel ?? `At ${data.positionLabel}`) : 'Status not available'}</h1>
+          {!live ? null : data.emergencyStopped
             ? <strong className="lift-emergency-status">Emergency stop active</strong>
             : data.maintenanceDue && <strong>Maintenance due</strong>}
         </header>
@@ -98,23 +103,23 @@ export default function ScissorLiftView({
             disabled={!canMoveUp}
             onClick={() => moveOneLevel(1)}
             aria-label="Move scissor lift up one level"
-          >
+           {...unavailable}>
             <ChevronUp size={30} strokeWidth={2.2} />
             <span>UP</span>
           </button>
 
           <div className="lift-shaft" aria-hidden="true">
-            <span className={`lift-level-label lift-level-top${data.currentLevelId === highestLevel ? ' current' : ''}`}>STOREROOM <i /></span>
+            <span className={`lift-level-label lift-level-top${live && data.currentLevelId === highestLevel ? ' current' : ''}`}>STOREROOM <i /></span>
             <div className="shaft-track">
               <span className="shaft-line" />
-              <span className={`lift-platform${movementLabel ? ' moving' : ''}`} style={{ bottom: `calc(${platformPosition}% - ${platformPosition * 0.54}px)` }}>
+              {live && <span className={`lift-platform${movementLabel ? ' moving' : ''}`} style={{ bottom: `calc(${platformPosition}% - ${platformPosition * 0.54}px)` }}>
                 <svg width="25" height="32" viewBox="0 0 24 32" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
                   <rect x="3.5" y="1.5" width="17" height="29" rx="2.5" />
                   <path d="M12 2v29M8 8l2-2 2 2m4 8-2 2-2-2" />
                 </svg>
-              </span>
+              </span>}
             </div>
-            <span className={`lift-level-label lift-level-home${data.currentLevelId === 0 ? ' current' : ''}`}>HOME <i /></span>
+            <span className={`lift-level-label lift-level-home${live && data.currentLevelId === 0 ? ' current' : ''}`}>HOME <i /></span>
           </div>
 
           <button
@@ -123,7 +128,7 @@ export default function ScissorLiftView({
             disabled={!canMoveDown}
             onClick={() => moveOneLevel(-1)}
             aria-label="Move scissor lift down one level"
-          >
+           {...unavailable}>
             <ChevronDown size={30} strokeWidth={2.2} />
             <span>DOWN</span>
           </button>
@@ -135,7 +140,7 @@ export default function ScissorLiftView({
             type="button"
             disabled={!data.online || data.emergencyStopped}
             onClick={() => setConfirmation('stop')}
-          >
+           {...unavailable}>
             <OctagonAlert size={22} />
             {data.emergencyStopped ? 'STOP ACTIVE' : 'EMERGENCY STOP'}
           </button>
@@ -144,17 +149,24 @@ export default function ScissorLiftView({
             type="button"
             disabled={!data.online || !data.emergencyStopped}
             onClick={() => setConfirmation('resume')}
-          >
+           {...unavailable}>
             <Play size={21} />
             RESUME
           </button>
         </div>
 
         <dl className="lift-readings">
-          <div><dt>Status</dt><dd className={data.online ? 'reading-online' : 'reading-offline'}>{data.online ? 'Online' : 'Offline'}</dd></div>
-          <div><dt>Position</dt><dd className={movementLabel ? 'reading-moving' : ''}>{movementLabel ? `Moving ${movingDirection}` : data.currentLevelId === 0 ? 'Home' : `Level ${data.currentLevelId}`}</dd></div>
-          <div><dt>Capacity</dt><dd>{data.capacityKg.toLocaleString()} kg</dd></div>
-          <div><dt>Heartbeat</dt><dd>{data.heartbeat}</dd></div>
+          {live ? <>
+            <div><dt>Status</dt><dd className={data.online ? 'reading-online' : 'reading-offline'}>{data.online ? 'Online' : 'Offline'}</dd></div>
+            <div><dt>Position</dt><dd className={movementLabel ? 'reading-moving' : ''}>{movementLabel ? `Moving ${movingDirection}` : data.currentLevelId === 0 ? 'Home' : `Level ${data.currentLevelId}`}</dd></div>
+            <div><dt>Capacity</dt><dd>{data.capacityKg.toLocaleString()} kg</dd></div>
+            <div><dt>Heartbeat</dt><dd>{data.heartbeat}</dd></div>
+          </> : <>
+            <div><dt>Status</dt><dd className="reading-unknown">{NOT_CONNECTED}</dd></div>
+            <div><dt>Position</dt><dd>—</dd></div>
+            <div><dt>Capacity</dt><dd>—</dd></div>
+            <div><dt>Heartbeat</dt><dd>—</dd></div>
+          </>}
         </dl>
       </section>
 
@@ -170,7 +182,7 @@ export default function ScissorLiftView({
             <p>Move the platform directly to a target level.</p>
             <div className="lift-level-options">
               {data.levels.map((level) => {
-                const isCurrent = level.id === data.currentLevelId
+                const isCurrent = live && level.id === data.currentLevelId
                 return (
                   <button
                     className={isCurrent ? 'current' : ''}
@@ -178,7 +190,7 @@ export default function ScissorLiftView({
                     key={level.id}
                     disabled={!controlsEnabled || isCurrent}
                     onClick={() => moveToLevel(level.id)}
-                  >
+                   {...unavailable}>
                     <span>{level.id}</span>
                     <strong>{level.name}</strong>
                     {isCurrent && <small>HERE</small>}
@@ -196,7 +208,7 @@ export default function ScissorLiftView({
               type="button"
               disabled={!controlsEnabled}
               onClick={onRunCalibration}
-            >
+             {...unavailable}>
               <Layers3 size={20} />
               Run Calibration
             </button>
@@ -205,10 +217,10 @@ export default function ScissorLiftView({
           <section className="lift-health-card">
             <h3>Subsystem Health</h3>
             {['ASRS', 'Scissor Lift', 'AGV'].map((system) => {
-              const isStopped = system === 'Scissor Lift' && data.emergencyStopped
-              return <div className={`lift-health-row${isStopped ? ' stopped' : ''}`} key={system}>
+              const isStopped = live && system === 'Scissor Lift' && data.emergencyStopped
+              return <div className={`lift-health-row${!live ? ' unknown' : isStopped ? ' stopped' : ''}`} key={system}>
                 <span><i />{system}</span>
-                <b>{isStopped ? 'STOPPED' : 'ONLINE'}</b>
+                <b>{!live ? NOT_CONNECTED.toUpperCase() : isStopped ? 'STOPPED' : 'ONLINE'}</b>
               </div>
             })}
           </section>

@@ -4,25 +4,27 @@ import { pool } from "../../db/pool.js";
 import type { AgvState, AgvStatus } from "./agv.types.js";
 import type { PoolClient } from "pg";
 
-interface AgvRow {
+export interface AgvRow {
   id: string;
   status: AgvStatus;
   battery_level: number;
   current_pallet_id: string | null;
   destination: string | null;
+  location: string | null;
   last_heartbeat: Date | null;
   heartbeat_alert_active: boolean;
   reserved_process_run_id: number | null;
   updated_at: Date;
 }
 
-function mapAgvRow(row: AgvRow): AgvState {
+export function mapAgvRow(row: AgvRow): AgvState {
   return {
     id: row.id,
     status: row.status,
     batteryLevel: row.battery_level,
     currentPalletId: row.current_pallet_id,
     destination: row.destination,
+    location: row.location,
     lastHeartbeat: row.last_heartbeat?.toISOString() ?? null,
     heartbeatAlertActive: row.heartbeat_alert_active,
     updatedAt: row.updated_at.toISOString(),

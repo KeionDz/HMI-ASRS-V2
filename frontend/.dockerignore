@@ -1,0 +1,7 @@
+# The Windows node_modules must never reach the Linux build stage: native
+# packages (rolldown, oxlint) are platform-specific. `npm ci` installs fresh.
+node_modules
+dist
+*.log
+.env
+.env.*

@@ -2,6 +2,7 @@ import { Clock, Zap } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 
 import './ScheduleView.css'
+import { unavailable } from '../config/availability'
 
 export type ScheduleRoutine =
   | 'maintenance'
@@ -77,6 +78,7 @@ export default function ScheduleView({
         </header>
 
         <div className="schedule-task-list">
+          {tasks.length === 0 && <p className="no-data-yet">No scheduled tasks yet.</p>}
           {tasks.map((task) => {
             const date = new Date(task.scheduledAt)
             return (
@@ -98,7 +100,7 @@ export default function ScheduleView({
                 </span>
 
                 {task.status === 'pending' && (
-                  <button type="button" onClick={() => onExecuteTask(task.id)}>
+                  <button type="button" onClick={() => onExecuteTask(task.id)} {...unavailable}>
                     <Zap size={16} />
                     Execute
                   </button>
@@ -153,7 +155,7 @@ export default function ScheduleView({
             className="schedule-submit"
             type="submit"
             disabled={!scheduledAt}
-          >
+           {...unavailable}>
             <Clock size={22} />
             Add to Schedule
           </button>

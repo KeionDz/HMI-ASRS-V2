@@ -1,9 +1,12 @@
 import { useState } from 'react'
 import { ArrowDown, ArrowUp, DoorClosed, DoorOpen } from 'lucide-react'
 import TransactionDialog from './TransactionDialog'
+import { NOT_CONNECTED, SHOW_DEMO_STATUS, unavailable } from '../config/availability'
 
 export default function ShutterDoorView() {
   const [isOpen, setIsOpen] = useState(false)
+  // Release build: the door is not connected, so its position is not shown.
+  const live = SHOW_DEMO_STATUS
   const [requestedState, setRequestedState] = useState<boolean | null>(null)
 
   const requestDoorState = (open: boolean) => {
@@ -15,13 +18,17 @@ export default function ShutterDoorView() {
       <header className="equipment-panel-heading">
         <span className="eyebrow">ACCESS CONTROL · DOOR-01</span>
         <h2>Shutter Door</h2>
-        <span className={`equipment-state${isOpen ? ' open' : ''}`}>
-          {isOpen ? <DoorOpen size={15} /> : <DoorClosed size={15} />}
-          <i />{isOpen ? 'OPEN' : 'CLOSED'}
-        </span>
+        {live ? (
+          <span className={`equipment-state${isOpen ? ' open' : ''}`}>
+            {isOpen ? <DoorOpen size={15} /> : <DoorClosed size={15} />}
+            <i />{isOpen ? 'OPEN' : 'CLOSED'}
+          </span>
+        ) : (
+          <span className="equipment-state unknown"><i />{NOT_CONNECTED.toUpperCase()}</span>
+        )}
       </header>
 
-      <div className={`shutter-illustration${isOpen ? ' open' : ''}`} aria-hidden="true">
+      <div className={`shutter-illustration${!live ? ' unknown' : isOpen ? ' open' : ''}`} aria-hidden="true">
         <div className="shutter-frame">
           <div className="shutter-curtain">
             {Array.from({ length: 8 }, (_, index) => (
@@ -38,11 +45,11 @@ export default function ShutterDoorView() {
       </p>
 
       <div className="shutter-controls">
-        <button type="button" disabled={isOpen} onClick={() => requestDoorState(true)}>
+        <button type="button" disabled={isOpen} onClick={() => requestDoorState(true)} {...unavailable}>
           <ArrowUp size={18} />
           Raise Door
         </button>
-        <button type="button" disabled={!isOpen} onClick={() => requestDoorState(false)}>
+        <button type="button" disabled={!isOpen} onClick={() => requestDoorState(false)} {...unavailable}>
           <ArrowDown size={18} />
           Lower Door
         </button>

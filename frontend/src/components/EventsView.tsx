@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import TransactionDialog from './TransactionDialog'
 import './EventsView.css'
+import { NO_DATA_YET, SHOW_DEMO_DATA, unavailable } from '../config/availability'
 
 type EventStatus = 'completed' | 'scheduled'
 
@@ -197,13 +198,13 @@ const initialSlots: Slot[] = Array.from(
       row,
       slot,
       status: 'available',
-      ...initialSlotData[id],
+      ...(SHOW_DEMO_DATA ? initialSlotData[id] : undefined),
     }
   },
 )
 
 export default function EventsView() {
-  const [events, setEvents] = useState<EventRecord[]>(initialEvents)
+  const [events, setEvents] = useState<EventRecord[]>(SHOW_DEMO_DATA ? initialEvents : [])
   const [slots, setSlots] = useState<Slot[]>(initialSlots)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [selectedPalletId, setSelectedPalletId] = useState<string | null>(null)
@@ -220,9 +221,9 @@ export default function EventsView() {
 
   const [retrieveDialog, setRetrieveDialog] = useState(false)
 
-  const [activity, setActivity] = useState<string[]>([
-    'Event sync complete. Schedule up to date.',
-  ])
+  const [activity, setActivity] = useState<string[]>(
+    SHOW_DEMO_DATA ? ['Event sync complete. Schedule up to date.'] : [],
+  )
 
   const selected =
     events.find((event) => event.id === selectedId) ?? null
@@ -367,11 +368,12 @@ export default function EventsView() {
     <div className="ev-layout">
       <aside className="ev-sidebar">
         <div className="ev-panel-title">
-          <small>NEXT 14 DAYS · DEMO JUL 2026</small>
+          <small>{SHOW_DEMO_DATA ? 'NEXT 14 DAYS · DEMO JUL 2026' : 'NEXT 14 DAYS'}</small>
           <h2>Upcoming Events</h2>
         </div>
 
         <div className="ev-event-list">
+          {events.length === 0 && <p className="no-data-yet">{NO_DATA_YET}</p>}
           {events.map((event) => {
             const eventDate = new Date(`${event.date}T00:00:00`)
 
@@ -474,7 +476,7 @@ export default function EventsView() {
                 <button
                   type="button"
                   onClick={openLockDialog}
-                >
+                 {...unavailable}>
                   {isLocked ? (
                     <Lock size={16} />
                   ) : (
@@ -529,7 +531,7 @@ export default function EventsView() {
                                 ? 'assigned'
                                 : ''
                             }`}
-                          >
+                           {...unavailable}>
                             R{slot.row}S{slot.slot}
                           </button>
                         ))}
@@ -607,7 +609,7 @@ export default function EventsView() {
                 type="button"
                 disabled={isLocked}
                 onClick={() => setRetrieveDialog(true)}
-              >
+               {...unavailable}>
                 <Download size={16} />
                 Retrieve to Venue
               </button>
@@ -633,13 +635,13 @@ export default function EventsView() {
             <div className={`ev-metric ${kind}`} key={label}>
               <div>
                 <span>{label}</span>
-                <strong>{value}</strong>
+                <strong>{SHOW_DEMO_DATA ? value : '—'}</strong>
               </div>
 
               <div className="ev-track">
                 <i
                   style={{
-                    width: `${(value / 96) * 100}%`,
+                    width: `${SHOW_DEMO_DATA ? (value / 96) * 100 : 0}%`,
                   }}
                 />
               </div>
@@ -652,25 +654,34 @@ export default function EventsView() {
               Weight Exceptions
             </h3>
 
-            <p>
-              L1-R3-S1 <strong>88.0 kg</strong>
-            </p>
+            {SHOW_DEMO_DATA ? (
+              <>
+                <p>
+                  L1-R3-S1 <strong>88.0 kg</strong>
+                </p>
 
-            <p>
-              L1-R3-S2 <strong>67.0 kg</strong>
-            </p>
+                <p>
+                  L1-R3-S2 <strong>67.0 kg</strong>
+                </p>
+              </>
+            ) : (
+              <p>—</p>
+            )}
           </div>
 
           <div className="ev-log">
             <h3>RECENT LOG</h3>
 
+            {activity.length === 0 && <p>No entries yet</p>}
             {activity.slice(0, 3).map((entry, index) => (
               <p key={index}>{entry}</p>
             ))}
           </div>
 
           <p className="ev-demo-label">
-            DEMO DATA · NOT CONNECTED TO EQUIPMENT
+            {SHOW_DEMO_DATA
+              ? 'DEMO DATA · NOT CONNECTED TO EQUIPMENT'
+              : 'NOT CONNECTED TO THE SYSTEM YET'}
           </p>
         </div>
       </aside>
