@@ -2,8 +2,10 @@ import type { RequestHandler } from "express";
 
 // In-memory record of recent HTTP traffic for the developer panel: requests
 // the HMI received (operator screen, SEER M4 / robots, Postman) and calls the
-// HMI made to the equipment (Mao Yuan ASRS). Lost on restart by design; the
-// audit trail stays in the `logs` table. Secrets are never stored: of the
+// HMI made to the equipment (Mao Yuan ASRS) and to the SEER M4 fleet server. Lost on restart by design; the
+// audit trail stays in the `logs` table. Each call target has its own buffer,
+// so the M4 status poller cannot push the ASRS commands out. Secrets are
+// never stored (not the M4 app key either): of the
 // request headers only the user agent and whether an API key was sent are kept.
 
 const MAX_ENTRIES = 500;
@@ -26,11 +28,14 @@ export interface IncomingEntry {
   responseBody: unknown;
 }
 
+export type OutgoingTarget = "asrs" | "m4";
+
 export interface OutgoingEntry {
   id: number;
   at: string;
-  target: "asrs";
+  target: OutgoingTarget;
   endpoint: string;
+  method: string;
   url: string;
   actor: string;
   ok: boolean;
@@ -43,7 +48,7 @@ export interface OutgoingEntry {
 
 let nextId = 1;
 const incoming: IncomingEntry[] = [];
-const outgoing: OutgoingEntry[] = [];
+const outgoing: Record<OutgoingTarget, OutgoingEntry[]> = { asrs: [], m4: [] };
 
 function push<T>(list: T[], entry: T): void {
   list.push(entry);
@@ -108,7 +113,7 @@ export const recordRequests: RequestHandler = (request, response, next) => {
 };
 
 export function recordOutgoing(entry: Omit<OutgoingEntry, "id" | "at">): void {
-  push(outgoing, { id: nextId++, at: new Date().toISOString(), ...entry });
+  push(outgoing[entry.target], { id: nextId++, at: new Date().toISOString(), ...entry });
 }
 
 export function listIncoming(filter: { kind?: CallerKind; errorsOnly?: boolean; limit: number }): IncomingEntry[] {
@@ -119,15 +124,17 @@ export function listIncoming(filter: { kind?: CallerKind; errorsOnly?: boolean; 
     .reverse();
 }
 
-export function listOutgoing(limit: number): OutgoingEntry[] {
-  return outgoing.slice(-limit).reverse();
+export function listOutgoing(limit: number, target?: OutgoingTarget): OutgoingEntry[] {
+  const entries = target ? outgoing[target] : [...outgoing.asrs, ...outgoing.m4].sort((a, b) => a.id - b.id);
+  return entries.slice(-limit).reverse();
 }
 
 export function journalSummary() {
   const since = Date.now() - 5 * 60_000;
   const recent = incoming.filter((entry) => Date.parse(entry.at) >= since);
   const lastRobot = [...incoming].reverse().find((entry) => entry.kind === "robot") ?? null;
-  const lastAsrs = outgoing.at(-1) ?? null;
+  const lastAsrs = outgoing.asrs.at(-1) ?? null;
+  const lastM4 = outgoing.m4.at(-1) ?? null;
   return {
     last5Minutes: {
       requests: recent.length,
@@ -136,10 +143,12 @@ export function journalSummary() {
     },
     lastRobotRequest: lastRobot && { at: lastRobot.at, method: lastRobot.method, path: lastRobot.path, status: lastRobot.status, ip: lastRobot.ip },
     lastAsrsCall: lastAsrs && { at: lastAsrs.at, endpoint: lastAsrs.endpoint, ok: lastAsrs.ok, durationMs: lastAsrs.durationMs, error: lastAsrs.error },
+    lastM4Call: lastM4 && { at: lastM4.at, endpoint: lastM4.endpoint, ok: lastM4.ok, durationMs: lastM4.durationMs, error: lastM4.error },
   };
 }
 
 export function clearJournal(): void {
   incoming.length = 0;
-  outgoing.length = 0;
+  outgoing.asrs.length = 0;
+  outgoing.m4.length = 0;
 }

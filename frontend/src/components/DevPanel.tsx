@@ -4,17 +4,18 @@ import './DevPanel.css'
 
 // Developer panel: the floating DEV button (as in HMI V1 and V3). Shows what
 // the HMI server received (operator screen, SEER M4, Postman), what it sent to
-// the Mao Yuan ASRS, its log, and its configuration. Everything comes from
+// the Mao Yuan ASRS and to SEER M4, its log, and its configuration. Everything comes from
 // /api/dev/*, which the backend switches off with DEV_PANEL_ENABLED=false;
 // the button is then hidden.
 
-type Tab = 'overview' | 'robot' | 'requests' | 'asrs' | 'logs' | 'events'
+type Tab = 'overview' | 'robot' | 'requests' | 'asrs' | 'm4' | 'logs' | 'events'
 
 const TABS: Array<[Tab, string]> = [
   ['overview', 'Overview'],
   ['robot', 'Robot API (M4)'],
   ['requests', 'All requests'],
   ['asrs', 'HMI → ASRS'],
+  ['m4', 'HMI → M4'],
   ['logs', 'Server log'],
   ['events', 'Robot events'],
 ]
@@ -37,7 +38,9 @@ type Incoming = {
 type Outgoing = {
   id: number
   at: string
+  target: 'asrs' | 'm4'
   endpoint: string
+  method: string
   url: string
   actor: string
   ok: boolean
@@ -67,17 +70,29 @@ type Status = {
   uptimeSeconds: number
   database: { ok: boolean; error?: string }
   asrs: { configured: boolean; baseUrl: string | null; timeoutMs: number; ids: Record<string, string> }
+  m4: {
+    configured: boolean
+    missing: string[]
+    baseUrl: string | null
+    scene: string | null
+    // The mapping, or why M4_ROBOTS is invalid.
+    robots: Array<{ robotId: string; m4Name: string }> | string
+    poll: { running: boolean; intervalMs: number | null; lastOkAt: string | null; ok: boolean | null; error: string | null; robotsOnline: string[] }
+  }
   robotApi: { enabled: boolean; keyCount: number; publicUrl: string | null; hostUrls: string[] }
   mqtt: { configured: boolean }
   scheduleExecutor: boolean
   traffic: {
     last5Minutes: { requests: number; robotRequests: number; errors: number }
     lastRobotRequest: { at: string; method: string; path: string; status: number; ip: string | null } | null
-    lastAsrsCall: { at: string; endpoint: string; ok: boolean; durationMs: number; error: string | null } | null
+    lastAsrsCall: LastCall | null
+    lastM4Call: LastCall | null
   }
 }
 
-type AsrsCheck = Array<{ name: string; ok: boolean; durationMs: number; status?: number; error?: string; result?: unknown }>
+type LastCall = { at: string; endpoint: string; ok: boolean; durationMs: number; error: string | null }
+
+type ConnectionCheck = Array<{ name: string; ok: boolean; durationMs: number; status?: number; error?: string; result?: unknown }>
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour12: false })
 const ago = (iso: string) => {
@@ -118,8 +133,8 @@ export default function DevPanel() {
   const [outgoing, setOutgoing] = useState<Outgoing[]>([])
   const [logs, setLogs] = useState<LogRow[]>([])
   const [events, setEvents] = useState<RobotEventRow[]>([])
-  const [asrsCheck, setAsrsCheck] = useState<AsrsCheck | null>(null)
-  const [checking, setChecking] = useState(false)
+  const [checks, setChecks] = useState<{ asrs?: ConnectionCheck; m4?: ConnectionCheck }>({})
+  const [checking, setChecking] = useState<'asrs' | 'm4' | null>(null)
 
   useEffect(() => {
     if (import.meta.env.DEV) return
@@ -148,8 +163,8 @@ export default function DevPanel() {
           if (errorsOnly) query.set('errors', '1')
           const next = await getJson<Incoming[]>(`/api/dev/requests?${query}`)
           if (active) setIncoming(next)
-        } else if (tab === 'asrs') {
-          const next = await getJson<Outgoing[]>('/api/dev/outgoing?limit=200')
+        } else if (tab === 'asrs' || tab === 'm4') {
+          const next = await getJson<Outgoing[]>(`/api/dev/outgoing?limit=200&target=${tab}`)
           if (active) setOutgoing(next)
         } else if (tab === 'logs') {
           const response = await fetch('/api/logs?pageSize=100', { cache: 'no-store' })
@@ -178,6 +193,7 @@ export default function DevPanel() {
 
   const switchTab = (next: Tab) => {
     setTab(next)
+    setOutgoing([])
     setExpanded(null)
     setConfirmClear(false)
   }
@@ -185,11 +201,12 @@ export default function DevPanel() {
   const currentRows = (): unknown => {
     switch (tab) {
       case 'overview':
-        return { status, asrsCheck }
+        return { status, checks }
       case 'robot':
       case 'requests':
         return incoming
       case 'asrs':
+      case 'm4':
         return outgoing
       case 'logs':
         return logs
@@ -221,17 +238,34 @@ export default function DevPanel() {
     }
   }
 
-  const runAsrsCheck = async () => {
-    setChecking(true)
+  // Read-only connection checks: nothing moves or stops.
+  const runCheck = async (target: 'asrs' | 'm4') => {
+    setChecking(target)
     try {
-      setAsrsCheck(await getJson<AsrsCheck>('/api/dev/asrs-check', { method: 'POST' }))
+      const result = await getJson<ConnectionCheck>(`/api/dev/${target}-check`, { method: 'POST' })
+      setChecks((current) => ({ ...current, [target]: result }))
     } catch (checkError) {
-      setAsrsCheck([{ name: 'HMI server', ok: false, durationMs: 0, error: checkError instanceof Error ? checkError.message : String(checkError) }])
+      const failed = [{ name: 'HMI server', ok: false, durationMs: 0, error: checkError instanceof Error ? checkError.message : String(checkError) }]
+      setChecks((current) => ({ ...current, [target]: failed }))
     } finally {
-      setChecking(false)
+      setChecking(null)
       setTick((value) => value + 1)
     }
   }
+
+  const lastCall = (call: LastCall | null) =>
+    call ? `${call.endpoint} ${call.ok ? 'OK' : call.error ?? 'refused'} (${call.durationMs} ms, ${ago(call.at)})` : 'None since the server started'
+
+  const checkList = (items: ConnectionCheck | undefined) =>
+    items && (
+      <ul className="dev-check">
+        {items.map((item) => (
+          <li key={item.name} className={item.ok ? 'good' : 'bad'}>
+            {item.name}: {item.ok ? `OK (${item.durationMs} ms)` : `${item.status ?? ''} ${item.error ?? ''}`}
+          </li>
+        ))}
+      </ul>
+    )
 
   if (!open) {
     return (
@@ -321,23 +355,47 @@ export default function DevPanel() {
                     <dt>IDs</dt><dd>{Object.entries(status.asrs.ids).map(([key, value]) => `${key} ${value}`).join(' · ')}</dd>
                     <dt>Last call</dt>
                     <dd className={status.traffic.lastAsrsCall ? (status.traffic.lastAsrsCall.ok ? 'good' : 'bad') : ''}>
-                      {status.traffic.lastAsrsCall
-                        ? `${status.traffic.lastAsrsCall.endpoint} ${status.traffic.lastAsrsCall.ok ? 'OK' : status.traffic.lastAsrsCall.error ?? 'refused'} (${status.traffic.lastAsrsCall.durationMs} ms, ${ago(status.traffic.lastAsrsCall.at)})`
-                        : 'None since the server started'}
+                      {lastCall(status.traffic.lastAsrsCall)}
                     </dd>
                   </dl>
-                  <button type="button" className="dev-action" onClick={() => void runAsrsCheck()} disabled={checking}>
-                    {checking ? 'Checking…' : 'Test ASRS connection (status reads only, nothing moves)'}
+                  <button type="button" className="dev-action" onClick={() => void runCheck('asrs')} disabled={checking !== null}>
+                    {checking === 'asrs' ? 'Checking…' : 'Test ASRS connection (status reads only, nothing moves)'}
                   </button>
-                  {asrsCheck && (
-                    <ul className="dev-check">
-                      {asrsCheck.map((item) => (
-                        <li key={item.name} className={item.ok ? 'good' : 'bad'}>
-                          {item.name}: {item.ok ? `OK (${item.durationMs} ms)` : `${item.status ?? ''} ${item.error ?? ''}`}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
+                  {checkList(checks.asrs)}
+                </article>
+                <article>
+                  <h4>HMI → SEER M4</h4>
+                  <dl>
+                    <dt>Address</dt>
+                    <dd className={status.m4.configured ? '' : 'bad'}>
+                      {status.m4.configured ? status.m4.baseUrl : `Not set: ${status.m4.missing.join(', ')}`}
+                    </dd>
+                    <dt>Scene</dt><dd>{status.m4.scene ?? '—'}</dd>
+                    <dt>Robots</dt>
+                    <dd className={typeof status.m4.robots === 'string' ? 'bad' : ''}>
+                      {typeof status.m4.robots === 'string'
+                        ? status.m4.robots
+                        : status.m4.robots.map((robot) => `${robot.robotId} = ${robot.m4Name}`).join(' · ')}
+                    </dd>
+                    <dt>Status poll</dt>
+                    <dd className={status.m4.poll.ok === null ? '' : status.m4.poll.ok ? 'good' : 'bad'}>
+                      {!status.m4.poll.running
+                        ? 'Off'
+                        : status.m4.poll.ok === null
+                          ? 'Starting…'
+                          : status.m4.poll.ok
+                            ? `OK every ${(status.m4.poll.intervalMs ?? 0) / 1000} s; online: ${status.m4.poll.robotsOnline.join(', ') || 'none'}`
+                            : `${status.m4.poll.error}${status.m4.poll.lastOkAt ? ` (last OK ${ago(status.m4.poll.lastOkAt)})` : ''}`}
+                    </dd>
+                    <dt>Last call</dt>
+                    <dd className={status.traffic.lastM4Call ? (status.traffic.lastM4Call.ok ? 'good' : 'bad') : ''}>
+                      {lastCall(status.traffic.lastM4Call)}
+                    </dd>
+                  </dl>
+                  <button type="button" className="dev-action" onClick={() => void runCheck('m4')} disabled={checking !== null}>
+                    {checking === 'm4' ? 'Checking…' : 'Test M4 connection (reads only, no robot moves or stops)'}
+                  </button>
+                  {checkList(checks.m4)}
                 </article>
                 <article>
                   <h4>Last 5 minutes</h4>
@@ -410,7 +468,7 @@ export default function DevPanel() {
           </>
         )}
 
-        {tab === 'asrs' && (
+        {(tab === 'asrs' || tab === 'm4') && (
           <>
             <table className="dev-table">
               <thead>
@@ -425,7 +483,7 @@ export default function DevPanel() {
                         <td>{time(row.at)}</td>
                         <td>{row.endpoint}</td>
                         <td className={row.ok ? 'good' : 'bad'}>
-                          {row.error ?? (reply ? `${reply.ResultCode} ${reply.ResultMessage ?? ''}` : '—')}
+                          {row.error ?? (row.target === 'asrs' && reply ? `${reply.ResultCode} ${reply.ResultMessage ?? ''}` : 'OK')}
                         </td>
                         <td>{row.httpStatus ?? '—'}</td>
                         <td>{row.durationMs}</td>
@@ -434,7 +492,7 @@ export default function DevPanel() {
                       {expanded === row.id && (
                         <tr className="dev-detail">
                           <td colSpan={6}>
-                            <p>POST {row.url}</p>
+                            <p>{row.method} {row.url}</p>
                             <div className="dev-json">
                               <div><b>Sent</b><pre>{pretty(row.request)}</pre></div>
                               <div><b>Received</b><pre>{pretty(row.response)}</pre></div>
@@ -447,7 +505,13 @@ export default function DevPanel() {
                 })}
               </tbody>
             </table>
-            {outgoing.length === 0 && <p className="dev-muted">No calls to the ASRS yet. Use “Test ASRS connection” on the Overview tab.</p>}
+            {outgoing.length === 0 && (
+              <p className="dev-muted">
+                {tab === 'asrs'
+                  ? 'No calls to the ASRS yet. Use “Test ASRS connection” on the Overview tab.'
+                  : 'No calls to M4 yet. Set the M4_* settings, or use “Test M4 connection” on the Overview tab.'}
+              </p>
+            )}
           </>
         )}
 

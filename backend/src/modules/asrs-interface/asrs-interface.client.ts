@@ -92,7 +92,7 @@ export async function callAsrs(
     const message = timedOut
       ? `ASRS did not answer ${endpoint} within ${asrsConfig.timeoutMs() / 1000} s`
       : `ASRS could not be reached for ${endpoint}`;
-    recordOutgoing({ target: "asrs", endpoint, url, actor: options.actor, ok: false, httpStatus: null, durationMs: Date.now() - started, request, response: null, error: `${message}: ${String(error)}` });
+    recordOutgoing({ target: "asrs", endpoint, method: "POST", url, actor: options.actor, ok: false, httpStatus: null, durationMs: Date.now() - started, request, response: null, error: `${message}: ${String(error)}` });
     await record("error", `${message}`, { endpoint, url, request, actor: options.actor, durationMs: Date.now() - started, error: String(error) });
     throw new HttpError(timedOut ? 504 : 502, message);
   }
@@ -108,13 +108,13 @@ export async function callAsrs(
 
   if (!reply || httpStatus < 200 || httpStatus >= 300) {
     const message = `ASRS gave an invalid reply to ${endpoint} (HTTP ${httpStatus})`;
-    recordOutgoing({ target: "asrs", endpoint, url, actor: options.actor, ok: false, httpStatus, durationMs, request, response: clip(parsed ?? text.slice(0, 2000)), error: message });
+    recordOutgoing({ target: "asrs", endpoint, method: "POST", url, actor: options.actor, ok: false, httpStatus, durationMs, request, response: clip(parsed ?? text.slice(0, 2000)), error: message });
     await record("error", message, { endpoint, url, request, actor: options.actor, durationMs, httpStatus, body: text.slice(0, 2000) });
     throw new HttpError(502, message);
   }
 
   const accepted = reply.ResultCode === 0;
-  recordOutgoing({ target: "asrs", endpoint, url, actor: options.actor, ok: accepted, httpStatus, durationMs, request, response: clip(parsed), error: null });
+  recordOutgoing({ target: "asrs", endpoint, method: "POST", url, actor: options.actor, ok: accepted, httpStatus, durationMs, request, response: clip(parsed), error: null });
   // Every command is logged with its full request and reply (the debug panel
   // reads these). Successful status reads are not, since they are polled
   // every second or two and would flood the log; refused ones are.

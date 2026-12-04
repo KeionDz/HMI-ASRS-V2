@@ -66,12 +66,27 @@ services:
       ASRS_SHUTTER_DOOR_ID: ${ASRS_SHUTTER_DOOR_ID:-DOOR-001}
       ASRS_ID: ${ASRS_ID:-ASRS-001}
       ASRS_WEIGHT_SENSOR_ID: ${ASRS_WEIGHT_SENSOR_ID:-WS-001}
+      # SEER M4 on this PC, polled for robot status. From inside this container
+      # that is host.docker.internal, not 127.0.0.1. Empty = the poller is off.
+      M4_BASE_URL: ${M4_BASE_URL:-}
+      M4_APP_ID: ${M4_APP_ID:-}
+      M4_APP_KEY: ${M4_APP_KEY:-}
+      M4_SCENE_ID: ${M4_SCENE_ID:-}
+      M4_SCENE_NAME: ${M4_SCENE_NAME:-}
+      M4_ROBOTS: ${M4_ROBOTS:-}
+      M4_POLL_MS: ${M4_POLL_MS:-2000}
+      M4_TIMEOUT_MS: ${M4_TIMEOUT_MS:-5000}
+      M4_DROP_OFF_TASK_LABEL: ${M4_DROP_OFF_TASK_LABEL:-PPP Ballroom Event Drop Off}
       DEV_PANEL_ENABLED: ${DEV_PANEL_ENABLED:-true}
       ASSETS_MQTT_URL: ${ASSETS_MQTT_URL:-}
       ASSETS_MQTT_USERNAME: ${ASSETS_MQTT_USERNAME:-}
       ASSETS_MQTT_PASSWORD: ${ASSETS_MQTT_PASSWORD:-}
       SCHEDULE_EXECUTOR_ENABLED: ${SCHEDULE_EXECUTOR_ENABLED:-false}
       EVENT_CSV_INBOX: /data/event-inbox
+    extra_hosts:
+      # Docker Desktop provides host.docker.internal already; this keeps it
+      # working on other Docker engines too.
+      - "host.docker.internal:host-gateway"
     volumes:
       # Event CSV files dropped here are imported (data\event-inbox in the
       # release folder).

@@ -14,7 +14,14 @@ SEER M4 ──HTTP──▶ HMI /api/robot/v1 ──HTTP──▶ ASRS /Interfac
                                              LiftUp · LiftDown · LiftStatus
                                              OpenShutterDoor · CloseShutterDoor
                                              ShutterDoorStatus
+
+HMI ──HTTP──▶ SEER M4 (robot status every 2 s, clear alarm, soft emergency
+              stop, Falcon tasks; see "HMI → SEER M4" below)
 ```
+
+Robot **status** goes the other way: SEER decided (3 December) that the HMI
+reads it from M4's own API instead of the robots pushing it. The M4 task script
+still calls this API for the lift and the shutter.
 
 ## Conventions
 
@@ -136,6 +143,9 @@ The ASRS `ShutterDoorStatus` fields (§5.9) plus `open`, `closed` and `moving`:
 
 ## Robot status and progress (robot → HMI)
 
+> SEER will not call these two: the HMI polls M4 for status instead (see
+> "HMI → SEER M4"). They stay for testing and as a fallback.
+
 ### POST /heartbeat
 
 Every 5–10 seconds. The HMI marks a robot offline after 60 seconds without one.
@@ -196,8 +206,53 @@ Fleet map point names are not confirmed yet (question B6). Proposed:
 
 The SEER-facing version of this contract, with the trolley-pickup task step by step and the connection test, is `docs/HMI-Robot-API-for-SEER-M4.pdf`.
 
+## HMI → SEER M4
+
+Module `backend/src/modules/m4`. Sources: SEER's "M4 API - Park Royal.pdf" and
+the Feishu "M4 Fleet API" page (text copy in `docs/seer-m4/`).
+
+| What | M4 call |
+|---|---|
+| Robot status and alarms | `GET /api/fleet/robots/all-all?sceneId=…` or `?sceneName=…` |
+| Clear the robot's alarms | `POST /api/fleet/robots/{sceneId}/clear-alarm` `{ robotNames }` |
+| Soft emergency stop on/off | `POST /api/fleet/robots/{sceneId}/set-soft-emc` `{ robotNames, enable }` |
+| Start a Falcon task (custom) | `POST /api/execute` `{ task_label, destination }` → `{ code, msg, taskId }` |
+| Task status (custom) | `POST /api/falcon-orders` `{ id }` → `data[].status`: 100 Created, 120 Running, 140 Error, 160 Finished, 180 Cancelled, 200 Failed |
+
+- Every call sends `xyy-app-id` / `xyy-app-key` (`M4_APP_ID`, `M4_APP_KEY`).
+  M4 answers `400 { code, message }` when it refuses (the HMI returns `409`
+  with that text) and `401` for a wrong app id or key (the HMI returns `502`).
+- **Status poller** (`m4.monitor.ts`, every `M4_POLL_MS`, default 2 s): each
+  robot that M4 reports online counts as that AGV's heartbeat, with battery
+  (0–1 → %), charging, point and alarms (Info alarms are skipped; Warning →
+  `warn`; Error and Fatal → `error`). An offline or missing robot gets no
+  heartbeat, so the AGV monitor raises its alert after 60 s. A lost M4
+  connection is logged once (source `m4-interface`), not on every poll.
+- **Robot names**: `M4_ROBOTS=agv-1=<M4 name>,agv-2=<M4 name>`. Unset, the M4
+  robots are expected to be named `agv-1` and `agv-2`.
+- **Scene**: `M4_SCENE_ID`, or `M4_SCENE_NAME` (the id that clear-alarm and
+  set-soft-emc need is then looked up through `GET /api/fleet/scenes/list`).
+- **Address**: M4 runs on the HMI PC. `http://127.0.0.1:5800` works for
+  `npm run dev`; the release backend runs in Docker and needs
+  `http://host.docker.internal:5800` (the release `.env.example` default).
+- **Operator routes** (`/api/m4`): `GET /robots` (live status of both robots),
+  `POST /robots/:robotId/clear-alarm`, `POST /robots/:robotId/soft-emc`
+  `{ "enable": true|false }`, `POST /tasks` `{ "destination", "taskLabel"? }`
+  (default label `M4_DROP_OFF_TASK_LABEL`; 200 with `taskId`, 409 if M4
+  refuses), `GET /tasks/:taskId`.
+- Clear-alarm, soft-emc and execute are logged with request and reply. Every
+  call appears in the developer panel's "HMI → M4" tab; the Overview tab has a
+  read-only "Test M4 connection" (ping and robot status).
+- `npm run mock:m4` serves all of the above on port 18090 (settings in the
+  header of `scripts/mock-m4.ts`).
+
 ## Not covered yet
 
-- **HMI → robot** (dispatching a mission to SEER M4): needs SEER's API (B2/B3).
+- **M4 details SEER has not decided yet**: the method of `/api/execute` and
+  `/api/falcon-orders` (POST assumed), the `destination` values, the other
+  task labels (store back, retrieve with robot), whether a task can be
+  cancelled, and the Park Royal scene and robot names.
+- The process workflow (`modules/process`) does not start or follow M4 tasks
+  yet, and the AGV screen does not show the live M4 status yet.
 - Confirmation from Mao Yuan that the new lift and shutter endpoints exist and
   match §5 (A15, A16), and the real IDs and lift positions (A18, A19).

@@ -10,10 +10,13 @@ import {
 } from "../../shared/request-journal.js";
 import { asrsConfig } from "../asrs-interface/asrs-interface.client.js";
 import { liftStatus, shutterStatus } from "../asrs-interface/asrs-interface.service.js";
+import { m4Api, m4Config, m4Missing } from "../m4/m4.client.js";
+import { m4PollState } from "../m4/m4.monitor.js";
+import { robotsStatus } from "../m4/m4.service.js";
 import { parseApiKeys } from "../robot/robot.rules.js";
 
 // Developer panel (floating DEV button on the operator screen). Read-only
-// views of recent traffic and configuration, plus a read-only ASRS check.
+// views of recent traffic and configuration, plus read-only ASRS and M4 checks.
 // Mounted at /api/dev, which the release serves only on the HMI PC itself
 // (the robot port forwards /api/robot/v1 and nothing else). Switch it off
 // with DEV_PANEL_ENABLED=false once commissioning is finished.
@@ -33,6 +36,15 @@ router.use((_request, response, next) => {
   response.setHeader("Cache-Control", "no-store");
   next();
 });
+
+// M4_ROBOTS as the panel shows it: the mapping, or why it is invalid.
+function m4Robots(): Array<{ robotId: string; m4Name: string }> | string {
+  try {
+    return m4Config.robots();
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
 
 function limitFrom(value: unknown): number {
   const limit = Number(value ?? 200);
@@ -69,6 +81,16 @@ router.get("/status", async (_request, response) => {
           weightSensor: asrsConfig.weightSensorId(),
         },
       },
+      m4: {
+        configured: m4Missing().length === 0,
+        missing: m4Missing(),
+        baseUrl: m4Config.baseUrl(),
+        appIdSet: m4Config.appId() !== null,
+        scene: m4Config.sceneId() ?? m4Config.sceneName(),
+        robots: m4Robots(),
+        timeoutMs: m4Config.timeoutMs(),
+        poll: m4PollState(),
+      },
       robotApi: {
         enabled: parseApiKeys(process.env.ROBOT_API_KEYS).length > 0,
         keyCount: parseApiKeys(process.env.ROBOT_API_KEYS).length,
@@ -102,7 +124,11 @@ router.get("/requests", (request, response) => {
 });
 
 router.get("/outgoing", (request, response) => {
-  response.json({ data: listOutgoing(limitFrom(request.query.limit)) });
+  const target = request.query.target;
+  if (target !== undefined && target !== "asrs" && target !== "m4") {
+    throw new HttpError(400, "target must be asrs or m4");
+  }
+  response.json({ data: listOutgoing(limitFrom(request.query.limit), target) });
 });
 
 router.post("/clear", (_request, response) => {
@@ -110,27 +136,39 @@ router.post("/clear", (_request, response) => {
   response.json({ data: { cleared: true } });
 });
 
+async function check(name: string, read: () => Promise<unknown>) {
+  const started = Date.now();
+  try {
+    const result = await read();
+    return { name, ok: true, durationMs: Date.now() - started, result };
+  } catch (error) {
+    return {
+      name,
+      ok: false,
+      durationMs: Date.now() - started,
+      status: error instanceof HttpError ? error.statusCode : 500,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
 // Two status reads (no movement): is the ASRS reachable and answering?
 router.post("/asrs-check", async (_request, response) => {
-  const run = async (name: string, read: () => Promise<unknown>) => {
-    const started = Date.now();
-    try {
-      const result = await read();
-      return { name, ok: true, durationMs: Date.now() - started, result };
-    } catch (error) {
-      return {
-        name,
-        ok: false,
-        durationMs: Date.now() - started,
-        status: error instanceof HttpError ? error.statusCode : 500,
-        error: error instanceof Error ? error.message : String(error),
-      };
-    }
-  };
   response.json({
     data: [
-      await run("LiftStatus", () => liftStatus({ actor: "dev-panel" })),
-      await run("ShutterDoorStatus", () => shutterStatus({ actor: "dev-panel" })),
+      await check("LiftStatus", () => liftStatus({ actor: "dev-panel" })),
+      await check("ShutterDoorStatus", () => shutterStatus({ actor: "dev-panel" })),
+    ],
+  });
+});
+
+// Reads only (no robot moves or stops): app id/key accepted, scene and robot
+// names right?
+router.post("/m4-check", async (_request, response) => {
+  response.json({
+    data: [
+      await check("ping", async () => (await m4Api.ping({ actor: "dev-panel" })).body),
+      await check("robots/all-all", () => robotsStatus({ actor: "dev-panel" })),
     ],
   });
 });

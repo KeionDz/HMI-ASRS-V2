@@ -10,6 +10,7 @@ import { startEventCsvIngestionJob } from "./modules/events/events.ingestion.js"
 import { startAsrsMonitor } from "./modules/storage/asrs.monitor.js";
 import { startAsrsMqtt } from "./modules/storage/asrs.mqtt.js";
 import { startDeviceAlarmsMqtt } from "./shared/device-alarms.mqtt.js";
+import { startM4Monitor } from "./modules/m4/m4.monitor.js";
 
 
 startDeviceAlarmsMqtt();
@@ -19,6 +20,7 @@ startAssetsMqtt();
 startScheduleMonitor();
 startAsrsMonitor();
 startAsrsMqtt();
+startM4Monitor();
 
 app.listen(env.PORT, () => {
   console.log(`API running at http://localhost:${env.PORT}`);
