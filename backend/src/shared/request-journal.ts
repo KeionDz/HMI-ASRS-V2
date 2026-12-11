@@ -3,8 +3,10 @@ import type { RequestHandler } from "express";
 // In-memory record of recent HTTP traffic for the developer panel: requests
 // the HMI received (operator screen, SEER M4 / robots, Postman) and calls the
 // HMI made to the equipment (Mao Yuan ASRS) and to the SEER M4 fleet server. Lost on restart by design; the
-// audit trail stays in the `logs` table. Each call target has its own buffer,
-// so the M4 status poller cannot push the ASRS commands out. Secrets are
+// audit trail stays in the `logs` table. Frequent routine traffic has its own
+// buffers so it cannot push the rare entries out: robot calls are kept apart
+// from the operator screen's status polling, and ASRS commands apart from ASRS
+// status reads and from the M4 status poller. Secrets are
 // never stored (not the M4 app key either): of the
 // request headers only the user agent and whether an API key was sent are kept.
 
@@ -47,8 +49,12 @@ export interface OutgoingEntry {
 }
 
 let nextId = 1;
-const incoming: IncomingEntry[] = [];
-const outgoing: Record<OutgoingTarget, OutgoingEntry[]> = { asrs: [], m4: [] };
+const incoming: Record<"robot" | "rest", IncomingEntry[]> = { robot: [], rest: [] };
+const outgoing: Record<"asrsCommands" | "asrsStatus" | "m4", OutgoingEntry[]> = { asrsCommands: [], asrsStatus: [], m4: [] };
+
+const byId = (a: { id: number }, b: { id: number }) => a.id - b.id;
+const allIncoming = () => [...incoming.robot, ...incoming.rest].sort(byId);
+const asrsOutgoing = () => [...outgoing.asrsCommands, ...outgoing.asrsStatus].sort(byId);
 
 function push<T>(list: T[], entry: T): void {
   list.push(entry);
@@ -94,7 +100,7 @@ export const recordRequests: RequestHandler = (request, response, next) => {
   };
 
   response.on("finish", () => {
-    push(incoming, {
+    push(kind === "robot" ? incoming.robot : incoming.rest, {
       id: nextId++,
       at: new Date().toISOString(),
       kind,
@@ -112,12 +118,15 @@ export const recordRequests: RequestHandler = (request, response, next) => {
   next();
 };
 
-export function recordOutgoing(entry: Omit<OutgoingEntry, "id" | "at">): void {
-  push(outgoing[entry.target], { id: nextId++, at: new Date().toISOString(), ...entry });
+// `routine` marks a status read (polled every few seconds) as opposed to a
+// command, so that ASRS commands are kept in their own buffer.
+export function recordOutgoing(entry: Omit<OutgoingEntry, "id" | "at">, routine = false): void {
+  const list = entry.target === "m4" ? outgoing.m4 : routine ? outgoing.asrsStatus : outgoing.asrsCommands;
+  push(list, { id: nextId++, at: new Date().toISOString(), ...entry });
 }
 
 export function listIncoming(filter: { kind?: CallerKind; errorsOnly?: boolean; limit: number }): IncomingEntry[] {
-  return incoming
+  return allIncoming()
     .filter((entry) => (filter.kind ? entry.kind === filter.kind : true))
     .filter((entry) => (filter.errorsOnly ? entry.status >= 400 : true))
     .slice(-filter.limit)
@@ -125,15 +134,16 @@ export function listIncoming(filter: { kind?: CallerKind; errorsOnly?: boolean; 
 }
 
 export function listOutgoing(limit: number, target?: OutgoingTarget): OutgoingEntry[] {
-  const entries = target ? outgoing[target] : [...outgoing.asrs, ...outgoing.m4].sort((a, b) => a.id - b.id);
+  const entries =
+    target === "asrs" ? asrsOutgoing() : target === "m4" ? outgoing.m4 : [...asrsOutgoing(), ...outgoing.m4].sort(byId);
   return entries.slice(-limit).reverse();
 }
 
 export function journalSummary() {
   const since = Date.now() - 5 * 60_000;
-  const recent = incoming.filter((entry) => Date.parse(entry.at) >= since);
-  const lastRobot = [...incoming].reverse().find((entry) => entry.kind === "robot") ?? null;
-  const lastAsrs = outgoing.asrs.at(-1) ?? null;
+  const recent = allIncoming().filter((entry) => Date.parse(entry.at) >= since);
+  const lastRobot = incoming.robot.at(-1) ?? null;
+  const lastAsrs = asrsOutgoing().at(-1) ?? null;
   const lastM4 = outgoing.m4.at(-1) ?? null;
   return {
     last5Minutes: {
@@ -148,7 +158,9 @@ export function journalSummary() {
 }
 
 export function clearJournal(): void {
-  incoming.length = 0;
-  outgoing.asrs.length = 0;
+  incoming.robot.length = 0;
+  incoming.rest.length = 0;
+  outgoing.asrsCommands.length = 0;
+  outgoing.asrsStatus.length = 0;
   outgoing.m4.length = 0;
 }

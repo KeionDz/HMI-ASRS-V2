@@ -1,11 +1,14 @@
 import { HttpError } from "../../shared/errors.js";
 import { log } from "../../shared/logger.js";
 import { clip, recordOutgoing } from "../../shared/request-journal.js";
-import { interIdFor, isoWithOffset, parseAsrsReply, type AsrsEnvelope } from "./asrs-interface.rules.js";
+import { interIdFor, isoWithOffset, logThrottle, parseAsrsReply, statusQuery, type AsrsEnvelope } from "./asrs-interface.rules.js";
 
-// HTTP client for the Mao Yuan ASRS interface ("Park Royal – Mao Yuan
-// Interface", Eastwerks). Every endpoint is POST /InterfaceLogic/WCSInterface/
-// <Name> with a JSON body; status calls are POST too, as agreed for A16.
+// HTTP client for the Mao Yuan ASRS interface ("Park Royal – ASRS Integration
+// API Reference", Eastwerks). Every endpoint is /InterfaceLogic/WCSInterface/
+// <Name>. Commands are POST with a JSON body. The document shows the status
+// reads (LiftStatus, Weight, ShutterDoorStatus, MainLiftStatus, ASRSProfile)
+// as GET with the same fields (question A16): they are POST with a JSON body
+// unless ASRS_STATUS_METHOD=GET, which sends the fields as a query string.
 
 export type AsrsEndpoint =
   | "Pallet"
@@ -39,6 +42,7 @@ export const asrsConfig = {
     const value = Number(process.env.ASRS_TIMEOUT_MS);
     return Number.isFinite(value) && value > 0 ? value : 8_000; // §2.1
   },
+  statusMethod: (): "GET" | "POST" => (process.env.ASRS_STATUS_METHOD?.trim().toUpperCase() === "GET" ? "GET" : "POST"),
   // Example values from the interface document until Mao Yuan confirms the
   // real ones (question A19).
   scissorLiftId: () => process.env.ASRS_SCISSOR_LIFT_ID?.trim() || "LIFT-001",
@@ -47,6 +51,12 @@ export const asrsConfig = {
   asrsId: () => process.env.ASRS_ID?.trim() || "ASRS-001",
   weightSensorId: () => process.env.ASRS_WEIGHT_SENSOR_ID?.trim() || "WS-001",
 };
+
+// The operator screen reads the ASRS status every few seconds, around the
+// clock. While the ASRS is down or refuses a status read, the same failure is
+// logged once a minute per endpoint instead of on every read. Commands are
+// always logged.
+const statusLogAllowed = logThrottle(60_000);
 
 export interface AsrsCallResult {
   endpoint: AsrsEndpoint;
@@ -72,17 +82,20 @@ export async function callAsrs(
 
   const interId = interIdFor(options.messageId);
   const request = { InterId: interId, ...fields };
-  const url = `${baseUrl}/InterfaceLogic/WCSInterface/${endpoint}`;
   const command = COMMANDS.has(endpoint);
+  const method = command ? "POST" : asrsConfig.statusMethod();
+  const path = `${baseUrl}/InterfaceLogic/WCSInterface/${endpoint}`;
+  const url = method === "GET" ? `${path}?${statusQuery(request)}` : path;
   const started = Date.now();
 
   let httpStatus: number | null = null;
   let text = "";
   try {
     const response = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json; charset=utf-8" },
-      body: JSON.stringify(request),
+      method,
+      ...(method === "POST"
+        ? { headers: { "Content-Type": "application/json; charset=utf-8" }, body: JSON.stringify(request) }
+        : {}),
       signal: AbortSignal.timeout(asrsConfig.timeoutMs()),
     });
     httpStatus = response.status;
@@ -92,8 +105,10 @@ export async function callAsrs(
     const message = timedOut
       ? `ASRS did not answer ${endpoint} within ${asrsConfig.timeoutMs() / 1000} s`
       : `ASRS could not be reached for ${endpoint}`;
-    recordOutgoing({ target: "asrs", endpoint, method: "POST", url, actor: options.actor, ok: false, httpStatus: null, durationMs: Date.now() - started, request, response: null, error: `${message}: ${String(error)}` });
-    await record("error", `${message}`, { endpoint, url, request, actor: options.actor, durationMs: Date.now() - started, error: String(error) });
+    recordOutgoing({ target: "asrs", endpoint, method, url, actor: options.actor, ok: false, httpStatus: null, durationMs: Date.now() - started, request, response: null, error: `${message}: ${String(error)}` }, !command);
+    if (command || statusLogAllowed(`${endpoint} ${message}`)) {
+      await record("error", `${message}`, { endpoint, url, request, actor: options.actor, durationMs: Date.now() - started, error: String(error) });
+    }
     throw new HttpError(timedOut ? 504 : 502, message);
   }
 
@@ -108,17 +123,19 @@ export async function callAsrs(
 
   if (!reply || httpStatus < 200 || httpStatus >= 300) {
     const message = `ASRS gave an invalid reply to ${endpoint} (HTTP ${httpStatus})`;
-    recordOutgoing({ target: "asrs", endpoint, method: "POST", url, actor: options.actor, ok: false, httpStatus, durationMs, request, response: clip(parsed ?? text.slice(0, 2000)), error: message });
-    await record("error", message, { endpoint, url, request, actor: options.actor, durationMs, httpStatus, body: text.slice(0, 2000) });
+    recordOutgoing({ target: "asrs", endpoint, method, url, actor: options.actor, ok: false, httpStatus, durationMs, request, response: clip(parsed ?? text.slice(0, 2000)), error: message }, !command);
+    if (command || statusLogAllowed(`${endpoint} ${message}`)) {
+      await record("error", message, { endpoint, url, request, actor: options.actor, durationMs, httpStatus, body: text.slice(0, 2000) });
+    }
     throw new HttpError(502, message);
   }
 
   const accepted = reply.ResultCode === 0;
-  recordOutgoing({ target: "asrs", endpoint, method: "POST", url, actor: options.actor, ok: accepted, httpStatus, durationMs, request, response: clip(parsed), error: null });
+  recordOutgoing({ target: "asrs", endpoint, method, url, actor: options.actor, ok: accepted, httpStatus, durationMs, request, response: clip(parsed), error: null }, !command);
   // Every command is logged with its full request and reply (the debug panel
   // reads these). Successful status reads are not, since they are polled
   // every second or two and would flood the log; refused ones are.
-  if (command || !accepted) {
+  if (command || (!accepted && statusLogAllowed(`${endpoint} refused ${reply.ResultCode}`))) {
     await record(
       accepted ? "info" : "warn",
       accepted

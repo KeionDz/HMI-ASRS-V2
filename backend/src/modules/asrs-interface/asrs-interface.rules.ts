@@ -47,6 +47,30 @@ export function isoWithOffset(date: Date, offsetMinutes = -date.getTimezoneOffse
   return `${local.toISOString().slice(0, 19)}${sign}${hh}:${mm}`;
 }
 
+// Query string for a status read sent as GET (ASRS_STATUS_METHOD=GET): the
+// same PascalCase fields as the JSON body, e.g. InterId=…&LiftId=LIFT-001.
+export function statusQuery(fields: Record<string, unknown>): string {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(fields)) {
+    if (value !== undefined && value !== null) query.set(key, String(value));
+  }
+  return query.toString();
+}
+
+// Returns a check that allows each key once per window: true the first time,
+// false again until windowMs has passed. Used to log a repeated failure once
+// instead of on every poll.
+export function logThrottle(windowMs: number, now: () => number = Date.now): (key: string) => boolean {
+  const last = new Map<string, number>();
+  return (key) => {
+    const at = now();
+    const previous = last.get(key);
+    if (previous !== undefined && at - previous < windowMs) return false;
+    last.set(key, at);
+    return true;
+  };
+}
+
 const upper = (value: unknown) => (typeof value === "string" ? value.trim().toUpperCase() : "");
 
 // Advisory, from the LiftStatus fields in §5.3: the lift is stationary,

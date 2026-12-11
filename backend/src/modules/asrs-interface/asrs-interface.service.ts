@@ -1,6 +1,7 @@
 import { HttpError } from "../../shared/errors.js";
 import { asrsApi, type AsrsCallResult } from "./asrs-interface.client.js";
 import { liftSafeToMove, shutterSummary } from "./asrs-interface.rules.js";
+import type { RetrievePalletInput, StorePalletInput } from "./asrs-interface.schema.js";
 
 type Who = { actor: string; messageId?: string };
 
@@ -82,6 +83,18 @@ export function moveShutter(action: "open" | "close", who: Who) {
     invalidate("shutter");
     return result;
   });
+}
+
+// ── Store and retrieve a pallet ───────────────────────────────────────────
+// One pallet command at a time, retrieve or store, so a double press cannot
+// send the same task twice.
+
+export function retrievePallet(input: RetrievePalletInput, who: Who) {
+  return exclusive("pallet", () => asrsApi.retrievePallet(input, who));
+}
+
+export function storePallet(input: StorePalletInput, who: Who) {
+  return exclusive("pallet", () => asrsApi.returnPallet(input, who));
 }
 
 // ── Main lift, weight, profile ────────────────────────────────────────────

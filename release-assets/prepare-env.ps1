@@ -70,6 +70,15 @@ if ($added.Count -gt 0) {
     Write-Host ("      Added new settings: " + (($added | ForEach-Object { ($_ -split '=')[0] }) -join ', '))
 }
 
+# An empty ASRS_BASE_URL was made before the ASRS address was known. Fill it
+# in from .env.example once a release carries the address; a value already
+# set is never changed.
+$exampleUrl = [regex]::Match([IO.File]::ReadAllText($examplePath), '(?m)^[ \t]*ASRS_BASE_URL[ \t]*=[ \t]*([^\s#]+)')
+if ($exampleUrl.Success -and $text -match '(?m)^[ \t]*ASRS_BASE_URL[ \t]*=[ \t]*\r?$') {
+    $text = $text -replace '(?m)^([ \t]*ASRS_BASE_URL[ \t]*=)[ \t]*(?=\r?$)', ('${1}' + $exampleUrl.Groups[1].Value)
+    Write-Host "      ASRS address set: ASRS_BASE_URL=$($exampleUrl.Groups[1].Value)"
+}
+
 if ($text -match 'replace-me-before-first-run') {
     $text = $text -replace 'replace-me-before-first-run', (New-Secret 18)
     Write-Host "      Generated a random database password."

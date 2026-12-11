@@ -1,7 +1,8 @@
 // Mock of the Mao Yuan ASRS interface for testing the HMI without the site.
-// Follows "Park Royal – Mao Yuan Interface" (Eastwerks): every endpoint is
-// /InterfaceLogic/WCSInterface/<Name>, answers the common envelope, and uses
-// the §6 result codes. NOT the real ASRS: values the vendor has not confirmed
+// Follows "Park Royal – ASRS Integration API Reference" (Eastwerks): every
+// endpoint is /InterfaceLogic/WCSInterface/<Name>, answers the common envelope,
+// and uses the §6 result codes. Status reads are answered as POST (JSON body)
+// or GET (query string), for either ASRS_STATUS_METHOD. NOT the real ASRS: values the vendor has not confirmed
 // (positions, IDs, timings) are placeholders.
 //
 //   npm run mock:asrs                     listens on 127.0.0.1:18080
@@ -21,8 +22,46 @@ const DOOR_ID = process.env.ASRS_SHUTTER_DOOR_ID ?? "DOOR-001";
 
 type Level = "HOME" | "STOREROOM";
 
+type StorageLocation = {
+  LocationId: string;
+  PalletId: string;
+  WeightKg: number;
+  Status: "Available" | "Occupied";
+  Level: number;
+  Row: number;
+  Depth: number;
+};
+
+// Laid out like the Park Royal ASRS (profile read on site, 9 Dec 2026):
+// levels 1-3, rows 11-12, depths 10 and 12-17, LocationId = level, row,
+// depth as two digits each. Row 11 depth 14 is free on every level; the other
+// 39 locations hold PALLET-001 to PALLET-039, level 3 first.
+function initialStorage(): StorageLocation[] {
+  const locations: StorageLocation[] = [];
+  let pallet = 1;
+  for (const level of [3, 2, 1]) {
+    for (const row of [11, 12]) {
+      for (const depth of [10, 12, 13, 14, 15, 16, 17]) {
+        const free = row === 11 && depth === 14;
+        const pad = (value: number) => String(value).padStart(2, "0");
+        locations.push({
+          LocationId: `${pad(level)}${pad(row)}${pad(depth)}`,
+          PalletId: free ? "" : `PALLET-${String(pallet++).padStart(3, "0")}`,
+          WeightKg: 0,
+          Status: free ? "Available" : "Occupied",
+          Level: level,
+          Row: row,
+          Depth: depth,
+        });
+      }
+    }
+  }
+  return locations.sort((a, b) => a.LocationId.localeCompare(b.LocationId));
+}
+
 function initialState() {
   return {
+    storage: initialStorage(),
     lift: { level: "HOME" as Level, moving: false },
     shutter: { movement: "CLOSED" as "OPEN" | "CLOSED" | "MOVING" },
     estop: false,
@@ -35,7 +74,7 @@ function initialState() {
 }
 
 let state = initialState();
-let received: Array<{ at: string; endpoint: string; body: unknown }> = [];
+let received: Array<{ at: string; method: string; endpoint: string; body: unknown }> = [];
 
 const now = () => new Date().toISOString();
 
@@ -143,15 +182,7 @@ function handle(endpoint: string, body: Record<string, unknown>) {
         Timestamp: now(),
       });
     case "ASRSProfile":
-      return envelope(id, 0, "OK", {
-        ASRSId: body.ASRSId ?? "ASRS-001",
-        StorageLocations: [
-          { LocationId: "010101", PalletId: "PALLET-001", WeightKg: 120, Status: "Occupied", Level: 1, Row: 1, Depth: 1 },
-          { LocationId: "010102", PalletId: "", WeightKg: 0, Status: "Available", Level: 1, Row: 1, Depth: 2 },
-          { LocationId: "020101", PalletId: "PALLET-002", WeightKg: 88, Status: "Occupied", Level: 2, Row: 1, Depth: 1 },
-        ],
-        Timestamp: now(),
-      });
+      return envelope(id, 0, "OK", { ASRSId: body.ASRSId ?? "ASRS-001", StorageLocations: state.storage, Timestamp: now() });
     case "ClearError":
       if (!state.fault || String(body.ErrorCode) !== state.fault.code) return envelope(id, 1, "Error code not found");
       if (state.fault.stillActive) return envelope(id, 8, "Fault still active, cannot clear");
@@ -160,8 +191,33 @@ function handle(endpoint: string, body: Record<string, unknown>) {
     case "ResumeTask":
       return state.fault ? envelope(id, 8, "Fault still active, cannot resume") : envelope(id, 0, "OK");
     case "Pallet":
-    case "PalletReturn":
+    case "PalletReturn": {
+      const fields = endpoint === "Pallet"
+        ? ["TaskID", "PalletCode", "EndStation", "BeginCell"]
+        : ["TaskID", "PalletCode", "BeginStation", "EndLevel"];
+      const missing = fields.filter((key) => typeof body[key] !== "string" || !(body[key] as string).trim());
+      if (missing.length > 0) return envelope(id, 99, `Missing ${missing.join(", ")}`);
+      // BeginCell is depth-row-level (10-11-01 = LocationId 011110), as the
+      // site ASRS takes it (10 Dec 2026), with its refusal for anything else.
+      // The profile changes once the move is "done".
+      if (endpoint === "Pallet") {
+        const parts = /^(\d{2})-(\d{2})-(\d{2})$/.exec(String(body.BeginCell).trim());
+        if (!parts) return envelope(id, 1, `BeginCell ${String(body.BeginCell)} 无法解析出货位（格式 x-y-z，如 10-12-03）`);
+        const locationId = `${parts[3]}${parts[2]}${parts[1]}`;
+        const cell = state.storage.find((location) => location.LocationId === locationId);
+        if (!cell) return envelope(id, 1, `Cell ${String(body.BeginCell)} not found`);
+        if (cell.PalletId !== body.PalletCode) return envelope(id, 1, `${String(body.PalletCode)} is not in cell ${cell.LocationId}`);
+        setTimeout(() => Object.assign(cell, { PalletId: "", Status: "Available" }), MOVE_MS);
+      } else {
+        if (state.storage.some((location) => location.PalletId === body.PalletCode)) {
+          return envelope(id, 99, `${String(body.PalletCode)} is already stored`);
+        }
+        const free = state.storage.find((location) => String(location.Level) === String(body.EndLevel).trim() && location.Status === "Available");
+        if (!free) return envelope(id, 99, `No free location on level ${String(body.EndLevel)}`);
+        setTimeout(() => Object.assign(free, { PalletId: body.PalletCode, Status: "Occupied" }), MOVE_MS);
+      }
       return envelope(id, 0, "OK");
+    }
     default:
       return null;
   }
@@ -189,7 +245,7 @@ function json(response: ServerResponse, status: number, value: unknown) {
 
 const server = createServer(async (request, response) => {
   const url = new URL(request.url ?? "/", `http://${request.headers.host}`);
-  const body = await readBody(request);
+  const body = request.method === "GET" ? Object.fromEntries(url.searchParams) : await readBody(request);
 
   if (url.pathname === "/__mock/state" && request.method === "POST") {
     state = { ...state, ...body } as typeof state;
@@ -205,7 +261,7 @@ const server = createServer(async (request, response) => {
   const match = /^\/InterfaceLogic\/WCSInterface\/([A-Za-z]+)$/.exec(url.pathname);
   if (!match) return json(response, 404, { error: "Not found" });
 
-  received.push({ at: now(), endpoint: match[1]!, body });
+  received.push({ at: now(), method: request.method ?? "", endpoint: match[1]!, body });
   const reply = handle(match[1]!, body);
   if (!reply) return json(response, 404, { error: `Unknown endpoint ${match[1]}` });
 

@@ -73,6 +73,7 @@ router.get("/status", async (_request, response) => {
         configured: asrsConfig.baseUrl() !== null,
         baseUrl: asrsConfig.baseUrl(),
         timeoutMs: asrsConfig.timeoutMs(),
+        statusMethod: asrsConfig.statusMethod(),
         ids: {
           scissorLift: asrsConfig.scissorLiftId(),
           mainLift: asrsConfig.mainLiftId(),

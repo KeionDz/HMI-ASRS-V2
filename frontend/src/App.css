@@ -881,6 +881,24 @@ button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
 .health-row.unknown b,
 .state-unknown { color: var(--muted); background: var(--surface-raised); }
 .shutter-illustration.unknown { opacity: .25; }
+
+/* Live ASRS status (src/api/liveDevices.ts): red when the ASRS or the HMI
+   server cannot be reached. */
+.facility-status.not-connected.offline i,
+.system-links .not-connected.offline i,
+.lift-health-row.unknown.offline i,
+.health-row.unknown.offline i,
+.equipment-state.unknown.offline i { background: var(--red) !important; box-shadow: 0 0 8px #ef4d5366 !important; }
+.facility-status.not-connected.offline strong,
+.system-links .not-connected.offline b,
+.equipment-state.unknown.offline { color: var(--red) !important; }
+.lift-health-row.unknown.offline b,
+.health-row.unknown.offline b { color: #ff858b; background: #3b141a; }
+
+/* Result of a lift or shutter command on the Shutter + Lift screen. */
+.equipment-outcome { margin: 12px 0 0; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.equipment-outcome.ok { color: var(--green); border-color: #19a86466; }
+.equipment-outcome.bad { color: #ff858b; border-color: #ef4d5366; }
 .asset-empty td { padding: 40px 16px; color: var(--muted); text-align: center; }
 
 /* Release builds start without sample records (SHOW_DEMO_DATA). */

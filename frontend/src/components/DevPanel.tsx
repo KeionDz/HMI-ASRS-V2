@@ -1,17 +1,21 @@
 import { Fragment, useEffect, useState } from 'react'
 import { Copy, RefreshCw, Trash2, Wrench, X } from 'lucide-react'
+import { ASRS_PROFILE, storageLocations, useLiveDevice, type StorageLocation } from '../api/liveDevices'
 import './DevPanel.css'
 
 // Developer panel: the floating DEV button (as in HMI V1 and V3). Shows what
 // the HMI server received (operator screen, SEER M4, Postman), what it sent to
 // the Mao Yuan ASRS and to SEER M4, its log, and its configuration. Everything comes from
 // /api/dev/*, which the backend switches off with DEV_PANEL_ENABLED=false;
-// the button is then hidden.
+// the button is then hidden. The ASRS test tab is the one place that moves
+// equipment: scissor lift, shutter door, store and retrieve, through
+// /api/devices, each after a confirmation.
 
-type Tab = 'overview' | 'robot' | 'requests' | 'asrs' | 'm4' | 'logs' | 'events'
+type Tab = 'overview' | 'equipment' | 'robot' | 'requests' | 'asrs' | 'm4' | 'logs' | 'events'
 
 const TABS: Array<[Tab, string]> = [
   ['overview', 'Overview'],
+  ['equipment', 'ASRS test'],
   ['robot', 'Robot API (M4)'],
   ['requests', 'All requests'],
   ['asrs', 'HMI → ASRS'],
@@ -69,7 +73,7 @@ type Status = {
   serverTime: string
   uptimeSeconds: number
   database: { ok: boolean; error?: string }
-  asrs: { configured: boolean; baseUrl: string | null; timeoutMs: number; ids: Record<string, string> }
+  asrs: { configured: boolean; baseUrl: string | null; timeoutMs: number; statusMethod: 'GET' | 'POST'; ids: Record<string, string> }
   m4: {
     configured: boolean
     missing: string[]
@@ -92,6 +96,77 @@ type Status = {
 
 type LastCall = { at: string; endpoint: string; ok: boolean; durationMs: number; error: string | null }
 
+// A status read for the ASRS test tab: the ASRS fields, or why there are none.
+type Reading = { data?: Record<string, unknown>; error?: string } | null
+
+type CommandKey = 'lift-up' | 'lift-down' | 'shutter-open' | 'shutter-close' | 'retrieve' | 'store'
+
+const COMMANDS: Record<CommandKey, { label: string; path: string }> = {
+  'lift-up': { label: 'scissor lift UP (LiftUp)', path: '/api/devices/scissor-lift/up' },
+  'lift-down': { label: 'scissor lift DOWN (LiftDown)', path: '/api/devices/scissor-lift/down' },
+  'shutter-open': { label: 'shutter door OPEN (OpenShutterDoor)', path: '/api/devices/shutter-door/open' },
+  'shutter-close': { label: 'shutter door CLOSE (CloseShutterDoor)', path: '/api/devices/shutter-door/close' },
+  retrieve: { label: 'retrieve pallet (Pallet)', path: '/api/devices/asrs/retrieve' },
+  store: { label: 'store pallet (PalletReturn)', path: '/api/devices/asrs/store' },
+}
+
+type CommandResult = {
+  id: number
+  at: string
+  command: CommandKey
+  ok: boolean
+  httpStatus: number | null
+  resultCode: number | null
+  message: string
+  interId: string | null
+  sent: unknown
+}
+
+const LIFT_FIELDS = ['MovementStatus', 'CurrentLevel', 'Online', 'OperatingMode', 'EmergencyStopStatus', 'InterlockStatus', 'Overload', 'WeightKg', 'AlarmCode', 'FaultCode', 'safeToMove']
+const SHUTTER_FIELDS = ['MovementStatus', 'Online', 'OperatingMode', 'EmergencyStopStatus', 'AlarmCode', 'FaultCode']
+
+// ASRS field name, request field, example from the interface document.
+const RETRIEVE_FIELDS = [
+  ['TaskID', 'taskId', 'T-001'],
+  ['PalletCode', 'palletCode', 'PALLET-001'],
+  ['BeginCell', 'beginCell', '10-11-01 (cell: depth-row-level)'],
+  ['EndStation', 'endStation', 'ST-01 (output station)'],
+] as const
+const STORE_FIELDS = [
+  ['TaskID', 'taskId', 'T-001'],
+  ['PalletCode', 'palletCode', 'PALLET-001'],
+  ['BeginStation', 'beginStation', 'ST-01 (input station)'],
+  ['EndLevel', 'endLevel', '3 (storage level)'],
+] as const
+
+type RetrieveForm = Record<(typeof RETRIEVE_FIELDS)[number][1], string>
+type StoreForm = Record<(typeof STORE_FIELDS)[number][1], string>
+
+// Id and time of a command result, taken when the command is sent.
+let lastResultId = 0
+const stamp = () => ({ id: ++lastResultId, at: new Date().toISOString() })
+
+// A test TaskID, e.g. HMI-20261210-104512 (the real values come from the HMI
+// configuration later, §3.3).
+const newTaskId = () => {
+  const now = new Date()
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `HMI-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
+}
+
+// The Pallet command wants BeginCell as depth-row-level, the profile's
+// LocationId (level, row, depth) read backwards in pairs: 011110 → 10-11-01.
+// Confirmed on site 10 Dec 2026 (PALLET-027 retrieved from 10-11-01; 011115
+// and 01-11-15 were refused).
+const cellFromLocation = (locationId: string) =>
+  /^\d{6}$/.test(locationId) ? `${locationId.slice(4)}-${locationId.slice(2, 4)}-${locationId.slice(0, 2)}` : locationId
+
+// Output station for a retrieve at Park Royal, confirmed on site 10 Dec 2026.
+const END_STATION = 'ST-01'
+
+const shown = (value: unknown) =>
+  value === undefined || value === null || value === '' ? '—' : typeof value === 'object' ? JSON.stringify(value) : String(value)
+
 type ConnectionCheck = Array<{ name: string; ok: boolean; durationMs: number; status?: number; error?: string; result?: unknown }>
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour12: false })
@@ -111,6 +186,15 @@ async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
     throw new Error(message ?? `HMI server answered ${response.status}`)
   }
   return (body as { data: T }).data
+}
+
+async function readDevice(url: string): Promise<Reading> {
+  try {
+    return { data: await getJson<Record<string, unknown>>(url) }
+  } catch (readError) {
+    const message = readError instanceof Error ? readError.message : String(readError)
+    return { error: message === 'Failed to fetch' ? 'The HMI server cannot be reached' : message }
+  }
 }
 
 export default function DevPanel() {
@@ -136,6 +220,17 @@ export default function DevPanel() {
   const [checks, setChecks] = useState<{ asrs?: ConnectionCheck; m4?: ConnectionCheck }>({})
   const [checking, setChecking] = useState<'asrs' | 'm4' | null>(null)
 
+  const [lift, setLift] = useState<Reading>(null)
+  const [shutter, setShutter] = useState<Reading>(null)
+  const [retrieveForm, setRetrieveForm] = useState<RetrieveForm>({ taskId: '', palletCode: '', beginCell: '', endStation: END_STATION })
+  const [storeForm, setStoreForm] = useState<StoreForm>({ taskId: '', palletCode: '', beginStation: '', endLevel: '' })
+  const [confirming, setConfirming] = useState<CommandKey | null>(null)
+  const [sending, setSending] = useState<CommandKey | null>(null)
+  const [results, setResults] = useState<CommandResult[]>([])
+  const [storageFilter, setStorageFilter] = useState<'all' | 'pallets' | 'free'>('all')
+  // The pallet list: ASRSProfile, read every 5 s while the ASRS test tab is open.
+  const profile = useLiveDevice(ASRS_PROFILE, open && tab === 'equipment')
+
   useEffect(() => {
     if (import.meta.env.DEV) return
     fetch('/api/dev/status', { cache: 'no-store' })
@@ -157,6 +252,17 @@ export default function DevPanel() {
         if (tab === 'overview') {
           const next = await getJson<Status>('/api/dev/status')
           if (active) setStatus(next)
+        } else if (tab === 'equipment') {
+          const [nextStatus, nextLift, nextShutter] = await Promise.all([
+            getJson<Status>('/api/dev/status'),
+            readDevice('/api/devices/scissor-lift'),
+            readDevice('/api/devices/shutter-door'),
+          ])
+          if (active) {
+            setStatus(nextStatus)
+            setLift(nextLift)
+            setShutter(nextShutter)
+          }
         } else if (tab === 'robot' || tab === 'requests') {
           const query = new URLSearchParams({ limit: '200' })
           if (tab === 'robot') query.set('kind', 'robot')
@@ -196,12 +302,15 @@ export default function DevPanel() {
     setOutgoing([])
     setExpanded(null)
     setConfirmClear(false)
+    setConfirming(null)
   }
 
   const currentRows = (): unknown => {
     switch (tab) {
       case 'overview':
         return { status, checks }
+      case 'equipment':
+        return { asrs: status?.asrs, scissorLift: lift, shutterDoor: shutter, storage: profile.data, results }
       case 'robot':
       case 'requests':
         return incoming
@@ -251,6 +360,124 @@ export default function DevPanel() {
       setChecking(null)
       setTick((value) => value + 1)
     }
+  }
+
+  // ASRS test tab: one equipment command, sent after the confirmation.
+  // 200 = accepted, 409 = refused by the ASRS (or a command of the same kind is
+  // still being sent); either way the ASRS's code and message are shown.
+  const sendCommand = async (key: CommandKey) => {
+    setConfirming(null)
+    setSending(key)
+    const body = key === 'retrieve' ? retrieveForm : key === 'store' ? storeForm : {}
+    const sent = { ...body, actor: 'dev-panel' }
+    const base = { ...stamp(), command: key, sent }
+    let result: CommandResult
+    try {
+      const response = await fetch(COMMANDS[key].path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(sent),
+        cache: 'no-store',
+      })
+      const json = (await response.json().catch(() => null)) as {
+        data?: { accepted: boolean; interId: string; resultCode: number; resultMessage: string }
+        error?: { message?: string }
+      } | null
+      const data = json?.data
+      result = data
+        ? {
+            ...base,
+            ok: data.accepted,
+            httpStatus: response.status,
+            resultCode: data.resultCode,
+            message: data.resultMessage || (data.accepted ? 'Accepted' : 'Refused'),
+            interId: data.interId,
+          }
+        : {
+            ...base,
+            ok: false,
+            httpStatus: response.status,
+            resultCode: null,
+            message: json?.error?.message ?? `HMI server answered ${response.status}`,
+            interId: null,
+          }
+    } catch {
+      result = { ...base, ok: false, httpStatus: null, resultCode: null, message: 'The HMI server cannot be reached', interId: null }
+    }
+    setResults((current) => [result, ...current].slice(0, 30))
+    // An accepted task is under way: the next one needs its own TaskID.
+    if (result.ok && key === 'retrieve') setRetrieveForm((current) => ({ ...current, taskId: newTaskId() }))
+    if (result.ok && key === 'store') setStoreForm((current) => ({ ...current, taskId: newTaskId() }))
+    setSending(null)
+    setTick((value) => value + 1)
+  }
+
+  const commandButton = (key: CommandKey, text: string, disabled = false) =>
+    confirming === key ? (
+      <span className="dev-confirm">
+        Send {COMMANDS[key].label}?
+        <button type="button" onClick={() => void sendCommand(key)}>Yes, send</button>
+        <button type="button" onClick={() => setConfirming(null)}>Cancel</button>
+      </span>
+    ) : (
+      <button type="button" className="dev-action dev-move" disabled={disabled || sending !== null} onClick={() => setConfirming(key)}>
+        {sending === key ? 'Sending…' : text}
+      </button>
+    )
+
+  const readingList = (reading: Reading, fields: string[]) =>
+    !reading ? (
+      <p className="dev-muted">Loading…</p>
+    ) : reading.error ? (
+      <p className="bad">{reading.error}</p>
+    ) : (
+      <dl>
+        {fields.map((field) => (
+          <Fragment key={field}>
+            <dt>{field}</dt>
+            <dd>{shown(reading.data?.[field])}</dd>
+          </Fragment>
+        ))}
+      </dl>
+    )
+
+  // The ASRS field names still empty, shown next to a disabled Send button so
+  // it is clear why it does nothing ("Use for Retrieve" leaves EndStation empty).
+  const missingFields = (fields: readonly (readonly [string, string, string])[], form: Record<string, string>) =>
+    fields.filter(([, key]) => !form[key]?.trim()).map(([label]) => label)
+  const retrieveMissing = missingFields(RETRIEVE_FIELDS, retrieveForm)
+  const storeMissing = missingFields(STORE_FIELDS, storeForm)
+  const retrieveReady = retrieveMissing.length === 0
+  const storeReady = storeMissing.length === 0
+
+  const locations = storageLocations(profile.data)
+  const palletCount = locations.filter((location) => location.occupied).length
+  const shownLocations = locations
+    .filter((location) => (storageFilter === 'pallets' ? location.occupied : storageFilter === 'free' ? !location.occupied : true))
+    .sort((a, b) => a.locationId.localeCompare(b.locationId))
+
+  // Retrieve this pallet from its cell.
+  const pickForRetrieve = (location: StorageLocation) => {
+    setRetrieveForm((current) => ({
+      ...current,
+      taskId: current.taskId || newTaskId(),
+      palletCode: location.palletId,
+      beginCell: cellFromLocation(location.locationId),
+      endStation: current.endStation || END_STATION,
+    }))
+    setConfirming(null)
+  }
+
+  // Store into this free slot's level (PalletReturn takes a level, not a cell).
+  // The pallet is the one last retrieved, unless one is typed in already.
+  const pickForStore = (location: StorageLocation) => {
+    setStoreForm((current) => ({
+      ...current,
+      taskId: current.taskId || newTaskId(),
+      palletCode: current.palletCode || retrieveForm.palletCode,
+      endLevel: location.level === null ? current.endLevel : String(location.level),
+    }))
+    setConfirming(null)
   }
 
   const lastCall = (call: LastCall | null) =>
@@ -352,6 +579,7 @@ export default function DevPanel() {
                   <dl>
                     <dt>Address</dt>
                     <dd className={status.asrs.configured ? '' : 'bad'}>{status.asrs.baseUrl ?? 'Not set: ASRS_BASE_URL is empty'}</dd>
+                    <dt>Status reads</dt><dd>{status.asrs.statusMethod} (ASRS_STATUS_METHOD)</dd>
                     <dt>IDs</dt><dd>{Object.entries(status.asrs.ids).map(([key, value]) => `${key} ${value}`).join(' · ')}</dd>
                     <dt>Last call</dt>
                     <dd className={status.traffic.lastAsrsCall ? (status.traffic.lastAsrsCall.ok ? 'good' : 'bad') : ''}>
@@ -409,6 +637,183 @@ export default function DevPanel() {
               </>
             )}
           </div>
+        )}
+
+        {tab === 'equipment' && (
+          <>
+            <p className="dev-warning">
+              These buttons move the real equipment. Use them only with someone at the equipment and the area clear.
+              Accepted (ResultCode 0) means the ASRS took the command, not that the move has finished: watch the status
+              below. The HMI → ASRS tab shows exactly what was sent and received.
+            </p>
+            <p className="dev-muted dev-asrs-line">
+              ASRS:{' '}
+              {!status ? (
+                'Loading…'
+              ) : status.asrs.configured ? (
+                `${status.asrs.baseUrl} · status reads ${status.asrs.statusMethod} · LiftId ${status.asrs.ids.scissorLift} · ShutterDoorId ${status.asrs.ids.shutterDoor}`
+              ) : (
+                <span className="bad">not set. Put ASRS_BASE_URL in .env, then run start-hmi.bat again</span>
+              )}
+            </p>
+            <div className="dev-overview">
+              <article>
+                <h4>Scissor lift</h4>
+                {readingList(lift, LIFT_FIELDS)}
+                <div className="dev-buttons">
+                  {commandButton('lift-up', 'Lift UP')}
+                  {commandButton('lift-down', 'Lift DOWN')}
+                </div>
+              </article>
+              <article>
+                <h4>Shutter door</h4>
+                {readingList(shutter, SHUTTER_FIELDS)}
+                <div className="dev-buttons">
+                  {commandButton('shutter-open', 'Open door')}
+                  {commandButton('shutter-close', 'Close door')}
+                </div>
+              </article>
+              <article>
+                <h4>Retrieve pallet: storage cell → station (Pallet)</h4>
+                <div className="dev-form">
+                  {RETRIEVE_FIELDS.map(([label, key, example]) => (
+                    <label key={key}>
+                      <span>{label}</span>
+                      <input
+                        value={retrieveForm[key]}
+                        placeholder={example}
+                        maxLength={100}
+                        onChange={(event) => setRetrieveForm((current) => ({ ...current, [key]: event.target.value }))}
+                      />
+                    </label>
+                  ))}
+                </div>
+                <div className="dev-buttons">
+                  {commandButton('retrieve', 'Send Retrieve', !retrieveReady)}
+                  {!retrieveReady && <span className="dev-muted-inline">Fill in {retrieveMissing.join(', ')} first</span>}
+                </div>
+              </article>
+              <article>
+                <h4>Store pallet: station → storage level (PalletReturn)</h4>
+                <div className="dev-form">
+                  {STORE_FIELDS.map(([label, key, example]) => (
+                    <label key={key}>
+                      <span>{label}</span>
+                      <input
+                        value={storeForm[key]}
+                        placeholder={example}
+                        maxLength={100}
+                        onChange={(event) => setStoreForm((current) => ({ ...current, [key]: event.target.value }))}
+                      />
+                    </label>
+                  ))}
+                </div>
+                <div className="dev-buttons">
+                  {commandButton('store', 'Send Store', !storeReady)}
+                  {!storeReady && <span className="dev-muted-inline">Fill in {storeMissing.join(', ')} first</span>}
+                </div>
+              </article>
+            </div>
+
+            <h4 className="dev-subhead">
+              Pallets in the ASRS (ASRSProfile, every 5 s){' '}
+              {locations.length > 0 && <span className="dev-muted-inline">{palletCount} pallets · {locations.length - palletCount} free · {locations.length} locations</span>}
+            </h4>
+            <div className="dev-filter">
+              <span className="dev-segment">
+                {(['all', 'pallets', 'free'] as const).map((value) => (
+                  <button key={value} type="button" className={storageFilter === value ? 'active' : ''} onClick={() => setStorageFilter(value)}>
+                    {value === 'all' ? 'All' : value === 'pallets' ? 'Pallets' : 'Free slots'}
+                  </button>
+                ))}
+              </span>
+              <span className="dev-muted-inline">
+                Retrieve fills PalletCode and BeginCell (LocationId backwards in pairs, 011110 → 10-11-01) and EndStation ST-01. Store here fills EndLevel.
+              </span>
+            </div>
+            {!profile.data ? (
+              <p className={profile.state === 'checking' ? 'dev-muted' : 'bad'}>{profile.state === 'checking' ? 'Reading the ASRS profile…' : profile.detail}</p>
+            ) : locations.length === 0 ? (
+              <p className="dev-muted">The ASRS profile has no StorageLocations.</p>
+            ) : (
+              <table className="dev-table dev-storage">
+                <thead>
+                  <tr><th>Location</th><th>Pallet</th><th>Row</th><th>Depth</th><th>Weight</th><th>Status</th><th /></tr>
+                </thead>
+                <tbody>
+                  {[...new Set(shownLocations.map((location) => location.level))].map((level) => {
+                    const onLevel = locations.filter((location) => location.level === level)
+                    const pallets = onLevel.filter((location) => location.occupied).length
+                    return (
+                      <Fragment key={level ?? 'none'}>
+                        <tr className="dev-level-row">
+                          <td colSpan={7}>
+                            Level {level ?? '?'} · {onLevel.length} locations · {pallets} pallets · {onLevel.length - pallets} free
+                          </td>
+                        </tr>
+                        {shownLocations
+                          .filter((location) => location.level === level)
+                          .map((location) => {
+                            const picked = location.occupied
+                              ? retrieveForm.beginCell === cellFromLocation(location.locationId)
+                              : storeForm.endLevel !== '' && storeForm.endLevel === String(location.level)
+                            return (
+                              <tr key={location.locationId} className={picked ? 'dev-picked' : undefined}>
+                                <td>{location.locationId}</td>
+                                <td>{location.palletId || '—'}</td>
+                                <td>{location.row ?? '—'}</td>
+                                <td>{location.depth ?? '—'}</td>
+                                <td>{location.weightKg === null ? '—' : `${location.weightKg} kg`}</td>
+                                <td className={location.occupied ? '' : 'good'}>{location.occupied ? 'Occupied' : 'Available'}</td>
+                                <td>
+                                  {location.occupied ? (
+                                    <button type="button" className="dev-pick" onClick={() => pickForRetrieve(location)}>Use for Retrieve</button>
+                                  ) : (
+                                    <button type="button" className="dev-pick" onClick={() => pickForStore(location)}>Store here</button>
+                                  )}
+                                </td>
+                              </tr>
+                            )
+                          })}
+                      </Fragment>
+                    )
+                  })}
+                </tbody>
+              </table>
+            )}
+
+            <h4 className="dev-subhead">Commands sent from this panel</h4>
+            <table className="dev-table">
+              <thead>
+                <tr><th>Time</th><th>Command</th><th>Result</th><th>HTTP</th><th>InterId</th></tr>
+              </thead>
+              <tbody>
+                {results.map((row) => (
+                  <Fragment key={row.id}>
+                    <tr className="dev-row" onClick={() => toggle(row.id)}>
+                      <td>{time(row.at)}</td>
+                      <td>{COMMANDS[row.command].label}</td>
+                      <td className={`dev-path ${row.ok ? 'good' : 'bad'}`}>
+                        {row.resultCode !== null ? `${row.resultCode} ` : ''}
+                        {row.message}
+                      </td>
+                      <td>{row.httpStatus ?? '—'}</td>
+                      <td>{row.interId ?? '—'}</td>
+                    </tr>
+                    {expanded === row.id && (
+                      <tr className="dev-detail">
+                        <td colSpan={5}>
+                          <p>POST {COMMANDS[row.command].path}</p>
+                          <pre>{pretty(row.sent)}</pre>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+            {results.length === 0 && <p className="dev-muted">No commands sent from this panel yet.</p>}
+          </>
         )}
 
         {(tab === 'robot' || tab === 'requests') && (

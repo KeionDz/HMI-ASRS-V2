@@ -188,16 +188,19 @@ Fleet map point names are not confirmed yet (question B6). Proposed:
 | Setting | Purpose |
 |---|---|
 | `ROBOT_API_KEYS` | Keys SEER uses, comma-separated, 16+ characters each |
-| `ASRS_BASE_URL` | Mao Yuan ASRS PC, e.g. `http://192.168.x.x:8080` (A3, not yet given) |
+| `ASRS_BASE_URL` | Mao Yuan ASRS at Park Royal: `http://192.168.100.130:8090` |
 | `ASRS_TIMEOUT_MS` | 8000 (§2.1) |
+| `ASRS_STATUS_METHOD` | `POST` (JSON body, default) or `GET` (fields in the query string) for the status reads (A16) |
 | `ASRS_SCISSOR_LIFT_ID`, `ASRS_SHUTTER_DOOR_ID`, … | Document examples until Mao Yuan confirms (A19) |
 
 - The operator screen uses the same equipment through `/api/devices`
-  (scissor lift, shutter door, main lift, weight, ASRS profile, and
-  `POST /api/devices/asrs/clear-error`: ClearError, then ResumeTask only if the
-  clear is accepted).
-- Only one lift command and one shutter command can be in flight at a time,
-  whoever sends it (robot or operator); a second one is refused with `409`.
+  (scissor lift, shutter door, main lift, weight, ASRS profile,
+  `POST /api/devices/asrs/retrieve` (Pallet) and `POST /api/devices/asrs/store`
+  (PalletReturn), and `POST /api/devices/asrs/clear-error`: ClearError, then
+  ResumeTask only if the clear is accepted).
+- Only one lift command, one shutter command and one pallet command can be in
+  flight at a time, whoever sends it (robot or operator); a second one is
+  refused with `409`.
 - Every ASRS command is logged with its full request and reply (source
   `asrs-interface`); refused and failed status reads are logged, successful ones
   are not.

@@ -1,6 +1,6 @@
 import { Router, type Response } from "express";
-import { HttpError } from "../../shared/errors.js";
 import type { AsrsCallResult } from "./asrs-interface.client.js";
+import { actorFrom, parseRetrievePallet, parseStorePallet, requiredText } from "./asrs-interface.schema.js";
 import {
   clearErrorAndResume,
   liftStatus,
@@ -8,30 +8,15 @@ import {
   moveLift,
   moveShutter,
   profile,
+  retrievePallet,
   shutterStatus,
+  storePallet,
   weight,
 } from "./asrs-interface.service.js";
 
 // Operator screen access to the ASRS equipment, through the Mao Yuan
 // interface. Mounted at /api/devices. Robots use /api/robot/v1 instead.
 const router = Router();
-
-function actorFrom(body: unknown): string {
-  const value = (body as { actor?: unknown } | undefined)?.actor;
-  if (value === undefined) return "operator";
-  if (typeof value !== "string" || !value.trim() || value.trim().length > 100) {
-    throw new HttpError(400, "actor must be a string of 1 to 100 characters");
-  }
-  return value.trim();
-}
-
-function requiredText(value: unknown, field: string): string {
-  if (typeof value === "number") return String(value);
-  if (typeof value !== "string" || !value.trim() || value.trim().length > 100) {
-    throw new HttpError(400, `${field} is required (1 to 100 characters)`);
-  }
-  return value.trim();
-}
 
 // Accepted = 200. Refused by the ASRS = 409 with its ResultCode and message,
 // which the screen shows to the operator (§2.2).
@@ -81,6 +66,20 @@ router.get("/weight", async (request, response) => {
 
 router.get("/asrs-profile", async (_request, response) => {
   response.json({ data: await profile({ actor: "operator" }) });
+});
+
+// Store and retrieve a pallet (§3.1 Pallet, §3.2 PalletReturn). The caller
+// gives the task, pallet, cell/level and station; for now that is the DEV
+// panel's ASRS test tab and Postman. Accepted means the ASRS took the task:
+// it reports progress on its MQTT heartbeat, not to this call (§3.3).
+router.post("/asrs/retrieve", async (request, response) => {
+  const input = parseRetrievePallet(request.body);
+  sendCommand(response, await retrievePallet(input, { actor: actorFrom(request.body) }));
+});
+
+router.post("/asrs/store", async (request, response) => {
+  const input = parseStorePallet(request.body);
+  sendCommand(response, await storePallet(input, { actor: actorFrom(request.body) }));
 });
 
 // The error modal's single "Clear error" button (29 Oct meeting).

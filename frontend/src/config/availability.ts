@@ -1,23 +1,25 @@
 // Which operator functions can be used.
 //
-// The screens are not yet connected to the HMI backend or the equipment, so in
-// a release build every button that would move equipment, change data, or
-// open a placeholder panel is shown but disabled. `npm run dev` keeps them
-// working on the built-in demo data. To enable them in a build, set
-// VITE_ACTIONS_AVAILABLE=true.
-export const ACTIONS_AVAILABLE =
-  import.meta.env.DEV || import.meta.env.VITE_ACTIONS_AVAILABLE === 'true'
+// Every button is enabled, in `npm run dev` and in a release build alike
+// (10 Dec 2026). Most screens are not yet connected to the HMI backend or the
+// equipment, so their buttons run the screen's own demo behaviour; only the
+// DEV panel's ASRS test tab moves the real equipment.
+export const ACTIONS_AVAILABLE = true
+
+// Demo statuses and sample data stay off in a release build. They follow
+// `npm run dev`, or VITE_ACTIONS_AVAILABLE=true in a build.
+const SHOW_DEMO = import.meta.env.DEV || import.meta.env.VITE_ACTIONS_AVAILABLE === 'true'
 
 // Device statuses on the screens (ASRS, scissor lift, shutter door, AGVs, BLE
 // gateways and tags) are demo values. A release build shows "Not connected"
 // instead, so nothing on screen claims a state the equipment is not reporting.
-export const SHOW_DEMO_STATUS = ACTIONS_AVAILABLE
+export const SHOW_DEMO_STATUS = SHOW_DEMO
 export const NOT_CONNECTED = 'Not connected'
 
 // The built-in sample records (events, pallets, schedules, settings lists,
 // logs, shift activity, camera tiles). A release build starts empty and shows
 // what is missing instead of made-up data.
-export const SHOW_DEMO_DATA = ACTIONS_AVAILABLE
+export const SHOW_DEMO_DATA = SHOW_DEMO
 export const NO_DATA_YET = 'No data yet: the screen is not connected to the system'
 
 export const NOT_AVAILABLE_TEXT =

@@ -738,7 +738,7 @@
     },
     {
       "name": "6 · ⚠ MOVE EQUIPMENT – HMI → ASRS",
-      "description": "Moves the scissor lift and the shutter door. Only with someone at the equipment and the area clear. 200 = accepted, 409 = refused by the ASRS (the message says why). Both prove the connection works.",
+      "description": "Moves the scissor lift and the shutter door, and sends store / retrieve pallet tasks to the ASRS. Only with someone at the equipment and the area clear. 200 = accepted, 409 = refused by the ASRS (the message says why). Both prove the connection works. Store and retrieve use the environment values taskId, palletCode, beginCell, endStation, beginStation and endLevel: fill them in with real values from Mao Yuan first (empty = 400).",
       "item": [
         {
           "name": "Scissor lift UP",
@@ -872,6 +872,76 @@
             "body": {
               "mode": "raw",
               "raw": "{\n  \"actor\": \"postman-test\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "ASRS RETRIEVE pallet (Pallet)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Equipment answered: 200 accepted or 409 refused', () => pm.expect(pm.response.code).to.be.oneOf([200, 409]));",
+                  "const d = pm.response.json().data || {};",
+                  "console.log(`accepted=${d.accepted} code=${d.resultCode} message=${d.resultMessage} interId=${d.interId}`);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{hmiUrl}}/api/devices/asrs/retrieve",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"taskId\": \"{{taskId}}\",\n  \"palletCode\": \"{{palletCode}}\",\n  \"beginCell\": \"{{beginCell}}\",\n  \"endStation\": \"{{endStation}}\",\n  \"actor\": \"postman-test\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "ASRS STORE pallet (PalletReturn)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Equipment answered: 200 accepted or 409 refused', () => pm.expect(pm.response.code).to.be.oneOf([200, 409]));",
+                  "const d = pm.response.json().data || {};",
+                  "console.log(`accepted=${d.accepted} code=${d.resultCode} message=${d.resultMessage} interId=${d.interId}`);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{hmiUrl}}/api/devices/asrs/store",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"taskId\": \"{{taskId}}\",\n  \"palletCode\": \"{{palletCode}}\",\n  \"beginStation\": \"{{beginStation}}\",\n  \"endLevel\": \"{{endLevel}}\",\n  \"actor\": \"postman-test\"\n}",
               "options": {
                 "raw": {
                   "language": "json"

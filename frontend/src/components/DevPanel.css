@@ -104,6 +104,56 @@
 .dev-action:disabled { opacity: .5; cursor: wait; }
 .dev-check { margin: 8px 0 0; padding-left: 16px; }
 
+/* ASRS test tab: the buttons that move equipment are amber. */
+.dev-warning { margin: 0 0 8px; padding: 8px 10px; border: 1px solid var(--amber); border-radius: 6px; color: var(--amber); }
+.dev-asrs-line { padding: 0 2px 10px; overflow-wrap: anywhere; }
+.dev-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.dev-action.dev-move { border-color: var(--amber); color: var(--amber); }
+.dev-action.dev-move:disabled { cursor: not-allowed; }
+.dev-confirm { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; color: var(--amber); }
+.dev-confirm button {
+  padding: 4px 8px;
+  border: 1px solid var(--amber);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.dev-form { display: grid; gap: 5px; }
+.dev-form label { display: grid; grid-template-columns: 110px 1fr; align-items: center; gap: 10px; }
+.dev-form span { color: var(--muted); }
+.dev-form input {
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+.dev-form input:focus { outline: none; border-color: var(--cyan); }
+.dev-subhead { margin: 14px 0 6px; color: var(--cyan); font-size: 12px; }
+.dev-muted-inline { color: var(--muted); font-weight: 400; }
+
+/* Pallet list (ASRS test tab). */
+.dev-segment { display: inline-flex; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; }
+.dev-filter .dev-segment button { border: 0; border-radius: 0; }
+.dev-filter .dev-segment button + button { border-left: 1px solid var(--line); }
+.dev-filter .dev-segment button.active { color: var(--cyan); background: var(--surface-raised); }
+.dev-level-row td { padding-top: 10px; color: var(--cyan); font-weight: 700; background: var(--surface); }
+.dev-storage tr.dev-picked td { background: var(--surface-raised); color: var(--amber); }
+.dev-pick {
+  padding: 2px 8px;
+  border: 1px solid var(--cyan);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--cyan);
+  font: inherit;
+  cursor: pointer;
+}
+.dev-pick:hover { background: var(--surface-raised); }
+
 .dev-filter { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; color: var(--muted); }
 .dev-filter label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
 .dev-filter span { display: inline-flex; align-items: center; gap: 6px; color: var(--amber); }

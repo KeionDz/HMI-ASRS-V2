@@ -4,8 +4,10 @@ import {
   interIdFor,
   isoWithOffset,
   liftSafeToMove,
+  logThrottle,
   parseAsrsReply,
   shutterSummary,
+  statusQuery,
 } from "./asrs-interface.rules.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -64,4 +66,21 @@ test("shutterSummary reads the shutter's movement status", () => {
   assert.deepEqual(shutterSummary({ MovementStatus: "OPEN" }), { open: true, closed: false, moving: false });
   assert.deepEqual(shutterSummary({ MovementStatus: "closed" }), { open: false, closed: true, moving: false });
   assert.deepEqual(shutterSummary({ MovementStatus: "MOVING" }), { open: false, closed: false, moving: true });
+});
+
+test("statusQuery sends the body fields as a query string for GET status reads", () => {
+  assert.equal(statusQuery({ InterId: "abc", LiftId: "LIFT-001" }), "InterId=abc&LiftId=LIFT-001");
+  assert.equal(statusQuery({ SensorId: "WS 1/2", Skip: undefined, Also: null }), "SensorId=WS+1%2F2");
+});
+
+test("logThrottle allows a key once per window, each key on its own", () => {
+  let now = 0;
+  const allowed = logThrottle(60_000, () => now);
+  assert.equal(allowed("LiftStatus unreachable"), true);
+  assert.equal(allowed("LiftStatus unreachable"), false);
+  assert.equal(allowed("ShutterDoorStatus unreachable"), true);
+  now = 59_999;
+  assert.equal(allowed("LiftStatus unreachable"), false);
+  now = 60_000;
+  assert.equal(allowed("LiftStatus unreachable"), true);
 });

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { BatteryCharging, Bot, MapPin, Shuffle, Zap } from 'lucide-react'
 import TransactionDialog from './TransactionDialog'
+import { ASRS_PROFILE, SCISSOR_LIFT, linkClass, useLiveDevice } from '../api/liveDevices'
 import { NOT_CONNECTED, SHOW_DEMO_STATUS, unavailable } from '../config/availability'
 
 type Robot = {
@@ -21,6 +22,9 @@ export default function AgvView() {
   const [robots, setRobots] = useState(initialRobots)
   // Release build: the robots are not connected, so no status, battery or task is shown.
   const live = SHOW_DEMO_STATUS
+  // ASRS and scissor lift health are live from the ASRS; the robots are not yet.
+  const asrsLink = useLiveDevice(ASRS_PROFILE)
+  const liftLink = useLiveDevice(SCISSOR_LIFT)
   const [dispatchMode, setDispatchMode] = useState<'auto' | 'specify'>('auto')
   const [selectedBallroom, setSelectedBallroom] = useState<string | null>(null)
   const [selectedRobotId, setSelectedRobotId] = useState<string | null>(null)
@@ -120,7 +124,8 @@ export default function AgvView() {
 
         <section className="subsystem-health">
           <strong>Subsystem Health</strong>
-          {['ASRS', 'Scissor Lift', 'AGV'].map((system) => <div className={`health-row${live ? '' : ' unknown'}`} key={system}><span><i />{system}</span><b>{live ? 'OK' : NOT_CONNECTED.toUpperCase()}</b></div>)}
+          {[{ system: 'ASRS', reading: asrsLink }, { system: 'Scissor Lift', reading: liftLink }].map(({ system, reading }) => <div className={`health-row${reading.state === 'online' ? '' : ` ${linkClass(reading, 'unknown')}`}`} key={system} title={reading.detail}><span><i />{system}</span><b>{reading.state === 'online' ? 'OK' : reading.label.toUpperCase()}</b></div>)}
+          <div className={`health-row${live ? '' : ' unknown'}`}><span><i />AGV</span><b>{live ? 'OK' : NOT_CONNECTED.toUpperCase()}</b></div>
         </section>
       </aside>
 

@@ -44,3 +44,27 @@ Thumbs.db
 # Built release folders produced by build-release.bat. Each holds the image
 # archive (.tar) and must never be committed. Rebuild with build-release.bat.
 /release/
+
+# Claude Code files (local to each developer)
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+
+# Loose working documents in the repo root (vendor PDFs, notes, emails,
+# screenshots, sample spreadsheets). Project docs belong in docs/.
+/*.pdf
+/*.doc
+/*.docx
+/*.xls
+/*.xlsx
+/*.csv
+/*.txt
+/*.png
+*.lnk
+~$*
+
+# Third-party reference PDFs and duplicates kept locally in docs/. They stay
+# on disk, so build-release.bat still copies them into the release.
+/docs/M4 API - Park Royal.pdf
+/docs/Park Royal - ASRS Integration API Reference.pdf
+/docs/HMI-ASRS-V2-Postman-Guide.pdf

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Activity,
   Archive,
@@ -29,14 +29,15 @@ import ScheduleView, {
   type ScheduleTask,
 } from './components/ScheduleView'
 import ShutterDoorView from './components/ShutterDoorView'
-import ScissorLiftView, { type ScissorLiftData } from './components/ScissorLiftView'
+import ScissorLiftView from './components/ScissorLiftView'
 import StorageView from './components/StorageView'
 import mheLogoDark from './logos/mhe-logo-darkmode.png'
 import mheLogoLight from './logos/mhe-logo-lightmode.png'
 import ewaLogo from './logos/ewa-no-bg.png'
 
 import './App.css'
-import { ACTIONS_AVAILABLE, NO_DATA_YET, NOT_CONNECTED, SHOW_DEMO_DATA, SHOW_DEMO_STATUS, unavailable } from './config/availability'
+import { ASRS_PROFILE, SCISSOR_LIFT, linkClass, storageLocations, useLiveDevice } from './api/liveDevices'
+import { NO_DATA_YET, NOT_CONNECTED, SHOW_DEMO_DATA, SHOW_DEMO_STATUS, unavailable } from './config/availability'
 
 const events = [
   {
@@ -190,24 +191,6 @@ const shiftActivity = [
   },
 ]
 
-const initialLiftData: ScissorLiftData = {
-  unitId: 'UNIT-01',
-  mode: 'MANUAL CONTROL',
-  online: true,
-  maintenanceDue: false,
-  emergencyStopped: false,
-  currentLevelId: 0,
-  positionLabel: 'Home — Transfer Bay',
-  capacityKg: 1200,
-  heartbeat: '00:00:00',
-  levels: [
-    { id: 0, name: 'Home — Transfer Bay' },
-    { id: 1, name: 'Level 1 — Storeroom' },
-  ],
-}
-
-const liftTravelDurationMs = 3000
-
 const initialScheduleTasks: ScheduleTask[] = [
   {
     id: 'SCH-001',
@@ -244,20 +227,25 @@ function App() {
   >(null)
   const [dialog, setDialog] = useState('')
   const [isDayMode, setIsDayMode] = useState(false)
-  const [liftLevel, setLiftLevel] = useState(initialLiftData.currentLevelId)
-  const [liftTargetLevel, setLiftTargetLevel] = useState<number | null>(null)
-  const [liftEmergencyStopped, setLiftEmergencyStopped] = useState(false)
   const [scheduleTasks, setScheduleTasks] = useState<ScheduleTask[]>(SHOW_DEMO_DATA ? initialScheduleTasks : [])
-  const liftMoveTimer = useRef<number | null>(null)
   const currentContent = sectionCopy[activeSection]
 
   useEffect(() => {
     const timer = window.setInterval(() => setClockTime(new Date()), 1000)
-    return () => {
-      window.clearInterval(timer)
-      if (liftMoveTimer.current !== null) window.clearTimeout(liftMoveTimer.current)
-    }
+    return () => window.clearInterval(timer)
   }, [])
+
+  // Live from the ASRS (src/api/liveDevices.ts); the AGVs are not connected yet.
+  const asrsLink = useLiveDevice(ASRS_PROFILE)
+  const liftLink = useLiveDevice(SCISSOR_LIFT)
+  const systemLinks = [
+    { system: 'ASRS', reading: asrsLink },
+    { system: 'Scissor Lift', reading: liftLink },
+  ]
+  // Footer counts from the ASRS profile's storage locations.
+  const storage = storageLocations(asrsLink.data)
+  const storageKnown = asrsLink.state === 'online' && storage.length > 0
+  const occupiedCount = storage.filter((location) => location.occupied).length
 
   const clockFormatter = new Intl.DateTimeFormat('en-US', {
     timeZone: 'Asia/Manila',
@@ -272,38 +260,6 @@ function App() {
     month: 'short',
     day: 'numeric',
   })
-  const heartbeatFormatter = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Manila',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hourCycle: 'h23',
-  })
-  const liftData: ScissorLiftData = {
-    ...initialLiftData,
-    emergencyStopped: liftEmergencyStopped,
-    currentLevelId: liftLevel,
-    positionLabel: initialLiftData.levels.find((level) => level.id === liftLevel)?.name ?? 'Unknown',
-    heartbeat: heartbeatFormatter.format(clockTime),
-  }
-
-  const moveLiftToLevel = (levelId: number) => {
-    if (liftTargetLevel !== null || levelId === liftLevel) return
-    setLiftTargetLevel(levelId)
-    liftMoveTimer.current = window.setTimeout(() => {
-      setLiftLevel(levelId)
-      setLiftTargetLevel(null)
-      liftMoveTimer.current = null
-    }, liftTravelDurationMs)
-  }
-
-  const emergencyStopLift = () => {
-    if (liftMoveTimer.current !== null) window.clearTimeout(liftMoveTimer.current)
-    liftMoveTimer.current = null
-    setLiftTargetLevel(null)
-    setLiftEmergencyStopped(true)
-  }
-
   const executeScheduleTask = (taskId: string) => {
     setScheduleTasks((tasks) =>
       tasks.map((task) =>
@@ -345,11 +301,14 @@ function App() {
           className="system-links"
           aria-label="System connectivity"
         >
-          {['ASRS', 'Scissor Lift', 'AGV'].map((system) => (
-            <span key={system} className={SHOW_DEMO_STATUS ? undefined : 'not-connected'}>
-              <i /> {system} <b>{SHOW_DEMO_STATUS ? 'Online' : NOT_CONNECTED}</b>
+          {systemLinks.map(({ system, reading }) => (
+            <span key={system} className={linkClass(reading, 'not-connected')} title={reading.detail}>
+              <i /> {system} <b>{reading.label}</b>
             </span>
           ))}
+          <span className={SHOW_DEMO_STATUS ? undefined : 'not-connected'}>
+            <i /> AGV <b>{SHOW_DEMO_STATUS ? 'Online' : NOT_CONNECTED}</b>
+          </span>
         </div>
 
         <div className="top-actions">
@@ -410,9 +369,9 @@ function App() {
         </div>
       </header>
 
-      {!ACTIONS_AVAILABLE && (
+      {!SHOW_DEMO_STATUS && (
         <div className="preview-notice" role="status">
-          Preview · Controls are turned off until the HMI is connected to the equipment
+          Preview · Shutter + Lift is live on the ASRS. The other screens are not connected yet: their buttons do not move anything
         </div>
       )}
 
@@ -466,15 +425,10 @@ function App() {
       </div>
       <div className="screen-host equipment-screen" hidden={activeSection !== 'Shutter + Lift'}>
         <div className="equipment-workspace">
-          <ShutterDoorView />
+          <ShutterDoorView active={activeSection === 'Shutter + Lift'} />
           <ScissorLiftView
-            data={liftData}
-            commandPending={liftTargetLevel !== null}
-            movingToLevelId={liftTargetLevel}
-            onMoveToLevel={moveLiftToLevel}
+            active={activeSection === 'Shutter + Lift'}
             onRunCalibration={() => setDialog('Scissor Lift Calibration')}
-            onEmergencyStop={emergencyStopLift}
-            onResume={() => setLiftEmergencyStopped(false)}
           />
         </div>
       </div>
@@ -701,21 +655,21 @@ function App() {
       {/* FOOTER */}
       <footer className="status-footer">
         <div className="status-main">
-          <div className={`facility-status${SHOW_DEMO_STATUS ? '' : ' not-connected'}`}>
+          <div className={`facility-status${asrsLink.state === 'online' ? '' : ` ${linkClass(asrsLink, 'not-connected')}`}`} title={asrsLink.detail}>
             <i />
             <span>
               <small>SYSTEM STATUS</small>
-              <strong>{SHOW_DEMO_STATUS ? 'Facility Operational' : NOT_CONNECTED}</strong>
+              <strong>{asrsLink.state === 'online' ? 'ASRS Online' : `ASRS ${asrsLink.label}`}</strong>
             </span>
           </div>
 
-          <div className="footer-metric available">
-            <strong>{SHOW_DEMO_STATUS ? 96 : '—'}</strong>
+          <div className="footer-metric available" title="Free storage locations (ASRS profile)">
+            <strong>{storageKnown ? storage.length - occupiedCount : SHOW_DEMO_STATUS ? 96 : '—'}</strong>
             <span>Available</span>
           </div>
 
-          <div className="footer-metric">
-            <strong>{SHOW_DEMO_STATUS ? 0 : '—'}</strong>
+          <div className="footer-metric" title="Storage locations holding a pallet (ASRS profile)">
+            <strong>{storageKnown ? occupiedCount : SHOW_DEMO_STATUS ? 0 : '—'}</strong>
             <span>Occupied</span>
           </div>
 
