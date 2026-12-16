@@ -9,32 +9,66 @@ import {
   type CommandOutcome,
 } from '../api/liveDevices'
 
+type Action = 'open' | 'close'
+
+// An accepted command that the door has not confirmed after this long is
+// flagged: the site ASRS has accepted a command only to queue it (10 Dec 2026).
+const CONFIRM_MS = 60_000
+
+const clock = (ms: number) => new Date(ms).toLocaleTimeString('en-GB', { hour12: false })
+
 // The ASRS shutter door, live: status from ShutterDoorStatus (§5.9) every
 // 2 s while this screen is shown, and OpenShutterDoor / CloseShutterDoor
-// (§5.7, §5.8) after a confirmation.
+// (§5.7, §5.8) after a confirmation. Open, closed and moving come from the
+// HMI server, which reads MovementStatus and, because the site ASRS leaves
+// that at IDLE, the position field (CurrentLevel) too.
 export default function ShutterDoorView({ active }: { active: boolean }) {
   const door = useLiveDevice(SHUTTER_DOOR, active)
-  const [confirming, setConfirming] = useState<'open' | 'close' | null>(null)
+  const [confirming, setConfirming] = useState<Action | null>(null)
   const [sending, setSending] = useState(false)
   const [outcome, setOutcome] = useState<CommandOutcome | null>(null)
+  // The last accepted command, until the door reports the position it asked for.
+  const [pending, setPending] = useState<{ action: Action; at: number } | null>(null)
 
   const movement = text(door.data?.MovementStatus).toUpperCase()
-  const isOpen = movement === 'OPEN'
+  const position = text(door.data?.position)
+  const positionField = text(door.data?.positionField) || 'Position'
+  const isOpen = door.data?.open === true
+  const isClosed = door.data?.closed === true
+  const isMoving = door.data?.moving === true
+  const shownState = isMoving ? 'MOVING' : isOpen ? 'OPEN' : isClosed ? 'CLOSED' : position.toUpperCase() || movement || 'UNKNOWN'
   const doorId = text(door.data?.ShutterDoorId) || 'DOOR'
+  const reached = pending !== null && (pending.action === 'open' ? isOpen : isClosed)
+  const overdue = pending !== null && !reached && door.updatedAt !== null && door.updatedAt - pending.at > CONFIRM_MS
+  const target = pending?.action === 'open' ? 'OPEN' : 'CLOSED'
   const alarms = [
     text(door.data?.AlarmCode) && `Alarm ${text(door.data?.AlarmCode)}`,
     text(door.data?.FaultCode) && `Fault ${text(door.data?.FaultCode)}`,
   ].filter(Boolean)
 
-  const send = async (action: 'open' | 'close') => {
+  const send = async (action: Action) => {
     setConfirming(null)
     setSending(true)
     setOutcome(null)
+    setPending(null)
     const result = await sendDeviceCommand(`${SHUTTER_DOOR}/${action}`)
-    setOutcome(result.ok ? { ok: true, text: `${action === 'open' ? 'Open' : 'Close'} accepted: the door is moving, watch its status` } : result)
+    setOutcome(result)
+    if (result.ok) setPending({ action, at: Date.now() })
     setSending(false)
     refreshDevice(SHUTTER_DOOR)
   }
+
+  // What happened to the last command: refused, waiting for the door, done,
+  // or accepted but not confirmed in time.
+  const progress: CommandOutcome | null = sending
+    ? null
+    : !pending
+      ? outcome
+      : reached
+        ? { ok: true, text: `The door reports ${target}.` }
+        : overdue
+          ? { ok: false, text: `${pending.action === 'open' ? 'Open' : 'Close'} was accepted at ${clock(pending.at)}, but the door still reports ${shownState}. The ASRS may have queued it: check the door before sending again.` }
+          : { ok: true, text: `${pending.action === 'open' ? 'Open' : 'Close'} accepted by the ASRS at ${clock(pending.at)}. Waiting for the door to report ${target}…` }
 
   return (
     <section className="equipment-door-panel" aria-label="Shutter door controls">
@@ -42,9 +76,9 @@ export default function ShutterDoorView({ active }: { active: boolean }) {
         <span className="eyebrow">ACCESS CONTROL · {doorId}</span>
         <h2>Shutter Door</h2>
         {door.data ? (
-          <span className={`equipment-state${isOpen ? ' open' : ''}`} title={door.detail}>
+          <span className={`equipment-state${isOpen ? ' open' : ''}`} title={`MovementStatus ${movement || '—'} · ${positionField} ${position || '—'}`}>
             {isOpen ? <DoorOpen size={15} /> : <DoorClosed size={15} />}
-            <i />{movement || 'UNKNOWN'}
+            <i />{shownState}
           </span>
         ) : (
           <span className={`equipment-state unknown${door.state === 'offline' ? ' offline' : ''}`} title={door.detail}>
@@ -67,7 +101,7 @@ export default function ShutterDoorView({ active }: { active: boolean }) {
 
       <p className="equipment-description">
         {door.data
-          ? `Mode ${text(door.data.OperatingMode) || '—'} · Emergency stop ${text(door.data.EmergencyStopStatus) || '—'}${alarms.length ? ` · ${alarms.join(' · ')}` : ''}. `
+          ? `Movement ${movement || '—'} · ${positionField} ${position || '—'} · Mode ${text(door.data.OperatingMode) || '—'} · Emergency stop ${text(door.data.EmergencyStopStatus) || '—'}${alarms.length ? ` · ${alarms.join(' · ')}` : ''}${door.updatedAt === null ? '' : ` · Updated ${clock(door.updatedAt)}`}. `
           : `${door.detail}. `}
         Verify the area is clear before moving the shutter door.
       </p>
@@ -83,9 +117,9 @@ export default function ShutterDoorView({ active }: { active: boolean }) {
         </button>
       </div>
 
-      {(sending || outcome) && (
-        <p className={`equipment-outcome${sending ? '' : outcome?.ok ? ' ok' : ' bad'}`} role="status">
-          {sending ? 'Sending to the ASRS…' : outcome?.text}
+      {(sending || progress) && (
+        <p className={`equipment-outcome${sending ? '' : progress?.ok ? ' ok' : ' bad'}`} role="status">
+          {sending ? 'Sending to the ASRS…' : progress?.text}
         </p>
       )}
 

@@ -110,8 +110,15 @@
 }
 
 .st-legend i.retrieved,
-.st-slot.retrieved .st-dot {
+.st-slot.retrieved .st-dot,
+.st-legend i.pending,
+.st-slot.pending .st-dot {
   background: #00c8b3;
+}
+
+.st-slot.pending {
+  border-style: dashed;
+  border-color: #00a596;
 }
 
 .st-grid-area {
@@ -128,7 +135,7 @@
 
 .st-slot-row {
   display: grid;
-  grid-template-columns: repeat(8, 72px);
+  grid-template-columns: repeat(8, 84px);
   gap: 8px;
 }
 
@@ -178,8 +185,17 @@
 }
 
 .st-slot strong {
+  max-width: 100%;
+  overflow: hidden;
   font-size: 11px;
   font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.st-heading-count {
+  color: #8fb0d7;
+  font-weight: 400;
 }
 
 .st-side {
@@ -242,6 +258,11 @@
 .st-status.post-event {
   background: #352000;
   color: #ffa500;
+}
+
+.st-status.pending {
+  background: #063c37;
+  color: #00d5bd;
 }
 
 .st-status.retrieved {
@@ -385,6 +406,53 @@
   background: #1b4c72;
 }
 
+.st-command-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.st-tasks {
+  padding: 14px 16px 18px;
+  border-top: 1px solid #24334d;
+}
+
+.st-tasks ul {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.st-tasks li {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 10px;
+  border: 1px solid #283a59;
+  border-left: 3px solid #00a596;
+  border-radius: 7px;
+  font-size: 11px;
+}
+
+.st-tasks li.done {
+  border-left-color: #13d276;
+}
+
+.st-tasks li span {
+  color: #8fb0d7;
+}
+
+.st-tasks li em {
+  color: #00d5bd;
+  font-style: normal;
+}
+
+.st-tasks li.done em {
+  color: #13d276;
+}
+
 .st-notice {
   padding: 10px;
   border: 1px solid #205176;
@@ -501,7 +569,8 @@
 .day-mode .st-stats > div,
 .day-mode .st-context select,
 .day-mode .st-manage-btn,
-.day-mode .st-manage-panel {
+.day-mode .st-manage-panel,
+.day-mode .st-tasks li {
   background: var(--surface-raised, #edf3fa);
   color: var(--text, #172033);
   border-color: var(--line, #d9e2ee);
@@ -556,7 +625,7 @@
   }
 
   .st-slot-row {
-    grid-template-columns: repeat(8, 60px);
+    grid-template-columns: repeat(8, 70px);
   }
 
   .st-slot {

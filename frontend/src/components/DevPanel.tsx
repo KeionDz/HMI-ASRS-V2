@@ -1,6 +1,16 @@
 import { Fragment, useEffect, useState } from 'react'
 import { Copy, RefreshCw, Trash2, Wrench, X } from 'lucide-react'
-import { ASRS_PROFILE, storageLocations, useLiveDevice, type StorageLocation } from '../api/liveDevices'
+import {
+  ASRS_PROFILE,
+  ASRS_RETRIEVE,
+  ASRS_STATION,
+  ASRS_STORE,
+  cellFromLocation,
+  newTaskId,
+  storageLocations,
+  useLiveDevice,
+  type StorageLocation,
+} from '../api/liveDevices'
 import './DevPanel.css'
 
 // Developer panel: the floating DEV button (as in HMI V1 and V3). Shows what
@@ -106,8 +116,8 @@ const COMMANDS: Record<CommandKey, { label: string; path: string }> = {
   'lift-down': { label: 'scissor lift DOWN (LiftDown)', path: '/api/devices/scissor-lift/down' },
   'shutter-open': { label: 'shutter door OPEN (OpenShutterDoor)', path: '/api/devices/shutter-door/open' },
   'shutter-close': { label: 'shutter door CLOSE (CloseShutterDoor)', path: '/api/devices/shutter-door/close' },
-  retrieve: { label: 'retrieve pallet (Pallet)', path: '/api/devices/asrs/retrieve' },
-  store: { label: 'store pallet (PalletReturn)', path: '/api/devices/asrs/store' },
+  retrieve: { label: 'retrieve pallet (Pallet)', path: ASRS_RETRIEVE },
+  store: { label: 'store pallet (PalletReturn)', path: ASRS_STORE },
 }
 
 type CommandResult = {
@@ -123,7 +133,11 @@ type CommandResult = {
 }
 
 const LIFT_FIELDS = ['MovementStatus', 'CurrentLevel', 'Online', 'OperatingMode', 'EmergencyStopStatus', 'InterlockStatus', 'Overload', 'WeightKg', 'AlarmCode', 'FaultCode', 'safeToMove']
-const SHUTTER_FIELDS = ['MovementStatus', 'Online', 'OperatingMode', 'EmergencyStopStatus', 'AlarmCode', 'FaultCode']
+const SHUTTER_FIELDS = ['MovementStatus', 'CurrentLevel', 'open', 'closed', 'moving', 'Online', 'OperatingMode', 'EmergencyStopStatus', 'AlarmCode', 'FaultCode']
+// Shown after the listed fields: everything else the ASRS sent, so a field
+// the document does not name still appears (the site shutter reports its
+// position in CurrentLevel, not MovementStatus).
+const HIDDEN_FIELDS = new Set(['Timestamp', 'positionField'])
 
 // ASRS field name, request field, example from the interface document.
 const RETRIEVE_FIELDS = [
@@ -145,24 +159,6 @@ type StoreForm = Record<(typeof STORE_FIELDS)[number][1], string>
 // Id and time of a command result, taken when the command is sent.
 let lastResultId = 0
 const stamp = () => ({ id: ++lastResultId, at: new Date().toISOString() })
-
-// A test TaskID, e.g. HMI-20261210-104512 (the real values come from the HMI
-// configuration later, §3.3).
-const newTaskId = () => {
-  const now = new Date()
-  const pad = (value: number) => String(value).padStart(2, '0')
-  return `HMI-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
-}
-
-// The Pallet command wants BeginCell as depth-row-level, the profile's
-// LocationId (level, row, depth) read backwards in pairs: 011110 → 10-11-01.
-// Confirmed on site 10 Dec 2026 (PALLET-027 retrieved from 10-11-01; 011115
-// and 01-11-15 were refused).
-const cellFromLocation = (locationId: string) =>
-  /^\d{6}$/.test(locationId) ? `${locationId.slice(4)}-${locationId.slice(2, 4)}-${locationId.slice(0, 2)}` : locationId
-
-// Output station for a retrieve at Park Royal, confirmed on site 10 Dec 2026.
-const END_STATION = 'ST-01'
 
 const shown = (value: unknown) =>
   value === undefined || value === null || value === '' ? '—' : typeof value === 'object' ? JSON.stringify(value) : String(value)
@@ -222,7 +218,7 @@ export default function DevPanel() {
 
   const [lift, setLift] = useState<Reading>(null)
   const [shutter, setShutter] = useState<Reading>(null)
-  const [retrieveForm, setRetrieveForm] = useState<RetrieveForm>({ taskId: '', palletCode: '', beginCell: '', endStation: END_STATION })
+  const [retrieveForm, setRetrieveForm] = useState<RetrieveForm>({ taskId: '', palletCode: '', beginCell: '', endStation: ASRS_STATION })
   const [storeForm, setStoreForm] = useState<StoreForm>({ taskId: '', palletCode: '', beginStation: '', endLevel: '' })
   const [confirming, setConfirming] = useState<CommandKey | null>(null)
   const [sending, setSending] = useState<CommandKey | null>(null)
@@ -432,7 +428,7 @@ export default function DevPanel() {
       <p className="bad">{reading.error}</p>
     ) : (
       <dl>
-        {fields.map((field) => (
+        {[...fields, ...Object.keys(reading.data ?? {}).filter((field) => !fields.includes(field) && !HIDDEN_FIELDS.has(field))].map((field) => (
           <Fragment key={field}>
             <dt>{field}</dt>
             <dd>{shown(reading.data?.[field])}</dd>
@@ -463,7 +459,7 @@ export default function DevPanel() {
       taskId: current.taskId || newTaskId(),
       palletCode: location.palletId,
       beginCell: cellFromLocation(location.locationId),
-      endStation: current.endStation || END_STATION,
+      endStation: current.endStation || ASRS_STATION,
     }))
     setConfirming(null)
   }

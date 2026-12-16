@@ -2,8 +2,9 @@
 //
 // Every button is enabled, in `npm run dev` and in a release build alike
 // (10 Dec 2026). Most screens are not yet connected to the HMI backend or the
-// equipment, so their buttons run the screen's own demo behaviour; only the
-// DEV panel's ASRS test tab moves the real equipment.
+// equipment, so their buttons run the screen's own demo behaviour. Storage
+// (retrieve, store) and Shutter + Lift move the real equipment through the
+// ASRS, as does the DEV panel's ASRS test tab.
 export const ACTIONS_AVAILABLE = true
 
 // Demo statuses and sample data stay off in a release build. They follow

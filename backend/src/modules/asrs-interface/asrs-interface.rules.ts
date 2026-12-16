@@ -87,12 +87,39 @@ export function liftSafeToMove(status: Record<string, unknown>): boolean {
   );
 }
 
+// Where the door is, when MovementStatus does not say. The site ASRS keeps
+// MovementStatus at IDLE through a whole open or close and reports the change
+// in CurrentLevel instead (site test, 16 Dec 2026), the way LiftStatus does.
+// The other names are guesses at what Mao Yuan may use.
+const SHUTTER_POSITION_FIELDS = ["CurrentLevel", "CurrentLayer", "CurrentPosition", "Position", "DoorStatus", "DoorPosition"];
+
+const anyWord = (value: string, words: string) => new RegExp(`(^|[^A-Z])(${words})([^A-Z]|$)`).test(value);
+
 // From ShutterDoorStatus (§5.9): OPEN and CLOSED are the resting states.
+// MovementStatus decides when it is OPEN, CLOSED or MOVING (the document);
+// otherwise the position field does (the site). `position` is that field's
+// value as received, for the screen.
 export function shutterSummary(status: Record<string, unknown>): {
   open: boolean;
   closed: boolean;
   moving: boolean;
+  position: string;
+  positionField: string | null;
 } {
   const movement = upper(status.MovementStatus);
-  return { open: movement === "OPEN", closed: movement === "CLOSED", moving: movement === "MOVING" };
+  const positionField =
+    SHUTTER_POSITION_FIELDS.find((field) => typeof status[field] === "number" || upper(status[field]) !== "") ?? null;
+  const position = positionField === null ? "" : String(status[positionField]).trim();
+  if (movement === "OPEN" || movement === "CLOSED" || movement === "MOVING") {
+    return { open: movement === "OPEN", closed: movement === "CLOSED", moving: movement === "MOVING", position, positionField };
+  }
+  const where = position.toUpperCase();
+  const moving = anyWord(where, "MOVING|OPENING|CLOSING|RUNNING");
+  return {
+    open: !moving && anyWord(where, "OPEN|OPENED|UP|RAISED|TOP"),
+    closed: !moving && anyWord(where, "CLOSE|CLOSED|DOWN|LOWERED|BOTTOM"),
+    moving,
+    position,
+    positionField,
+  };
 }

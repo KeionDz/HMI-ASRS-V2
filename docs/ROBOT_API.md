@@ -132,14 +132,23 @@ Same body, replies and refusal codes as the lift commands. Forwarded as ASRS
 
 ### GET /shutter-door
 
-The ASRS `ShutterDoorStatus` fields (§5.9) plus `open`, `closed` and `moving`:
+The ASRS `ShutterDoorStatus` fields (§5.9) plus `open`, `closed`, `moving`,
+`position` and `positionField`:
 
 ```json
 { "data": { "shutterDoor": {
     "ShutterDoorId": "DOOR-001", "MovementStatus": "OPEN", "OperatingMode": "AUTOMATIC",
     "Online": true, "EmergencyStopStatus": "RELEASED", "AlarmCode": "", "FaultCode": "",
-    "Timestamp": "…", "open": true, "closed": false, "moving": false } } }
+    "Timestamp": "…", "open": true, "closed": false, "moving": false,
+    "position": "", "positionField": null } } }
 ```
+
+Use `open` / `closed` rather than `MovementStatus`. The site ASRS keeps
+`MovementStatus` at `IDLE` through a whole open or close and reports the change
+in `CurrentLevel` (site test, 16 Dec 2026). When `MovementStatus` is not `OPEN`,
+`CLOSED` or `MOVING`, the HMI reads `open` / `closed` / `moving` from that field
+(`positionField`, value in `position`). A value that names no position, such as
+`LEVEL-02`, leaves all three `false`.
 
 ## Robot status and progress (robot → HMI)
 

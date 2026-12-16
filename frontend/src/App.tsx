@@ -371,7 +371,7 @@ function App() {
 
       {!SHOW_DEMO_STATUS && (
         <div className="preview-notice" role="status">
-          Preview · Shutter + Lift is live on the ASRS. The other screens are not connected yet: their buttons do not move anything
+          Preview · Storage and Shutter + Lift are live on the ASRS. The other screens are not connected yet: their buttons do not move anything
         </div>
       )}
 
@@ -442,7 +442,7 @@ function App() {
       </div>
 
       <div className="screen-host" hidden={activeSection !== 'Storage'}>
-        <StorageView />
+        <StorageView active={activeSection === 'Storage'} />
       </div>
 
       <div className="screen-host" hidden={activeSection !== 'Schedule'}>

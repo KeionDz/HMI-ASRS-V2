@@ -9,6 +9,9 @@ import { useSyncExternalStore } from 'react'
 export const ASRS_PROFILE = '/api/devices/asrs-profile'
 export const SCISSOR_LIFT = '/api/devices/scissor-lift'
 export const SHUTTER_DOOR = '/api/devices/shutter-door'
+// Pallet commands: Pallet (§3.1) and PalletReturn (§3.2).
+export const ASRS_RETRIEVE = '/api/devices/asrs/retrieve'
+export const ASRS_STORE = '/api/devices/asrs/store'
 
 // The interface document polls the ASRS profile every 5 s (§7.1) and the lift
 // and door "every few seconds" when nothing is moving.
@@ -145,12 +148,13 @@ export type CommandOutcome = { ok: boolean; text: string }
 // Sends one equipment command. 200 = accepted by the ASRS (the move has
 // started, not finished), 409 = refused by the ASRS or another command is
 // still being sent; either way the ASRS's code and message are returned.
-export async function sendDeviceCommand(path: string): Promise<CommandOutcome> {
+// `fields` is the request body of a pallet command (asrs/retrieve, asrs/store).
+export async function sendDeviceCommand(path: string, fields: Record<string, string> = {}): Promise<CommandOutcome> {
   try {
     const response = await fetch(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ actor: 'operator' }),
+      body: JSON.stringify({ ...fields, actor: 'operator' }),
       cache: 'no-store',
     })
     const body = (await response.json().catch(() => null)) as
@@ -208,4 +212,24 @@ export function storageLocations(profile: Record<string, unknown> | null): Stora
         weightKg: number(item.WeightKg),
       }
     })
+}
+
+// The Pallet command wants BeginCell as depth-row-level, the profile's
+// LocationId (level, row, depth) read backwards in pairs: 011110 → 10-11-01.
+// Confirmed on site 10 Dec 2026 (PALLET-027 retrieved from 10-11-01; 011115
+// and 01-11-15 were refused).
+export const cellFromLocation = (locationId: string) =>
+  /^\d{6}$/.test(locationId) ? `${locationId.slice(4)}-${locationId.slice(2, 4)}-${locationId.slice(0, 2)}` : locationId
+
+// The station at Park Royal: EndStation of a retrieve, confirmed on site
+// 10 Dec 2026. Also the starting BeginStation of a store, which the operator
+// can change (not confirmed for PalletReturn yet).
+export const ASRS_STATION = 'ST-01'
+
+// A TaskID for a pallet command, e.g. HMI-20261210-104512 (§3.3 leaves the
+// value to the HMI).
+export const newTaskId = () => {
+  const now = new Date()
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `HMI-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
 }

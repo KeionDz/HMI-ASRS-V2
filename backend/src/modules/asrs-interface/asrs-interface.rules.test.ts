@@ -63,9 +63,27 @@ test("liftSafeToMove needs online, idle, automatic, no e-stop, no interlock, no 
 });
 
 test("shutterSummary reads the shutter's movement status", () => {
-  assert.deepEqual(shutterSummary({ MovementStatus: "OPEN" }), { open: true, closed: false, moving: false });
-  assert.deepEqual(shutterSummary({ MovementStatus: "closed" }), { open: false, closed: true, moving: false });
-  assert.deepEqual(shutterSummary({ MovementStatus: "MOVING" }), { open: false, closed: false, moving: true });
+  const none = { position: "", positionField: null };
+  assert.deepEqual(shutterSummary({ MovementStatus: "OPEN" }), { open: true, closed: false, moving: false, ...none });
+  assert.deepEqual(shutterSummary({ MovementStatus: "closed" }), { open: false, closed: true, moving: false, ...none });
+  assert.deepEqual(shutterSummary({ MovementStatus: "MOVING" }), { open: false, closed: false, moving: true, ...none });
+  assert.deepEqual(shutterSummary({ MovementStatus: "IDLE" }), { open: false, closed: false, moving: false, ...none });
+});
+
+test("shutterSummary falls back to CurrentLevel while MovementStatus stays IDLE (site ASRS)", () => {
+  const at = (CurrentLevel: unknown) => shutterSummary({ MovementStatus: "IDLE", CurrentLevel });
+  assert.deepEqual(at("OPEN"), { open: true, closed: false, moving: false, position: "OPEN", positionField: "CurrentLevel" });
+  assert.equal(at("DOOR_CLOSED").closed, true);
+  assert.equal(at("Up").open, true);
+  assert.equal(at("LOWERED").closed, true);
+  assert.equal(at("OPENING").moving, true);
+  assert.equal(at("OPENING").open, false);
+  // A level name says nothing about open or closed; it is passed on as is.
+  assert.deepEqual(at("LEVEL-02"), { open: false, closed: false, moving: false, position: "LEVEL-02", positionField: "CurrentLevel" });
+  assert.equal(at(2).position, "2");
+  assert.equal(shutterSummary({ MovementStatus: "IDLE", Position: "CLOSED" }).positionField, "Position");
+  // MovementStatus wins when it gives a position.
+  assert.equal(shutterSummary({ MovementStatus: "CLOSED", CurrentLevel: "OPEN" }).open, false);
 });
 
 test("statusQuery sends the body fields as a query string for GET status reads", () => {

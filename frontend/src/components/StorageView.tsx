@@ -1,276 +1,183 @@
-
-import { useMemo, useState } from 'react'
-import {
-  Check,
-  ClipboardList,
-  Package,
-  Upload,
-  X,
-} from 'lucide-react'
-import TransactionDialog from './TransactionDialog'
+import { useState } from 'react'
+import { ArrowDownToLine, ArrowUpFromLine, Package, X } from 'lucide-react'
 import './StorageView.css'
-import { SHOW_DEMO_DATA, unavailable } from '../config/availability'
+import {
+  ASRS_PROFILE,
+  ASRS_RETRIEVE,
+  ASRS_STATION,
+  ASRS_STORE,
+  cellFromLocation,
+  newTaskId,
+  refreshDevice,
+  sendDeviceCommand,
+  storageLocations,
+  useLiveDevice,
+  type CommandOutcome,
+  type StorageLocation,
+} from '../api/liveDevices'
 
-type SlotStatus = 'available' | 'occupied' | 'post-event' | 'retrieved'
+// The ASRS storage, live: every location and pallet from ASRSProfile (§5.11),
+// read every 5 s, and the two pallet commands, each after a confirmation:
+// retrieve (Pallet, §3.1) from an occupied cell to the station, and store
+// (PalletReturn, §3.2) from the station into a level, where the ASRS picks
+// the cell. The ASRS answers as soon as it takes a task, and may only have
+// queued it (10 Dec 2026), so a task shows as done only once the profile
+// shows the pallet moved.
 
-type StorageSlot = {
-  id: string
+type Kind = 'retrieve' | 'store'
+
+// A command waiting for the operator's confirmation.
+type Draft = {
+  kind: Kind
+  palletId: string
+  locationId: string
   level: number
-  row: number
-  slot: number
-  status: SlotStatus
-  items: number
-  weight: number
-  eventId: string | null
-  description: string
+  fields: Record<string, string>
 }
 
-type EventOption = {
-  id: string
-  title: string
+// A command the ASRS accepted from this screen. `done` stays true once a
+// profile has shown it done, so storing the pallet back into the same cell
+// does not reopen its retrieve.
+type Task = Draft & { taskId: string; at: number; done: boolean }
+
+const clock = (ms: number) => new Date(ms).toLocaleTimeString('en-GB', { hour12: false })
+
+// Done once the profile shows it: the pallet has left its cell (retrieve) or
+// is stored somewhere (store). An empty list (profile not read) shows nothing.
+function taskDone(task: Task, locations: StorageLocation[]): boolean {
+  if (task.done) return true
+  if (locations.length === 0) return false
+  if (task.kind === 'retrieve') {
+    const cell = locations.find((location) => location.locationId === task.locationId)
+    return !cell || cell.palletId !== task.palletId
+  }
+  return locations.some((location) => location.palletId === task.palletId)
 }
 
-const sampleEvents: EventOption[] = [
-  { id: 'EVT-000', title: 'Board Retreat' },
-  { id: 'EVT-001', title: 'Grand Ballroom Gala' },
-  { id: 'EVT-002', title: 'Corporate Summit' },
-  { id: 'EVT-003', title: 'Wedding Reception' },
-  { id: 'EVT-004', title: 'Product Launch' },
-  { id: 'EVT-005', title: 'Annual Gala Dinner' },
-]
+export default function StorageView({ active }: { active: boolean }) {
+  const profile = useLiveDevice(ASRS_PROFILE, active)
+  const [chosenLevel, setChosenLevel] = useState<number | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  // null until the operator types one: the store form then offers outPallet.
+  const [storePallet, setStorePallet] = useState<string | null>(null)
+  const [storeStation, setStoreStation] = useState(ASRS_STATION)
+  const [draft, setDraft] = useState<Draft | null>(null)
+  const [sending, setSending] = useState(false)
+  const [outcome, setOutcome] = useState<CommandOutcome | null>(null)
+  const [tasks, setTasks] = useState<Task[]>([])
+  const [checkedAt, setCheckedAt] = useState(profile.updatedAt)
 
-const events: EventOption[] = SHOW_DEMO_DATA ? sampleEvents : []
-
-const seeded: Record<
-  string,
-  Partial<StorageSlot>
-> = {
-  'L1-R1-S1': {
-    status: 'occupied',
-    items: 24,
-    weight: 183,
-    eventId: 'EVT-001',
-  },
-  'L1-R1-S2': {
-    status: 'occupied',
-    items: 18,
-    weight: 148,
-    eventId: 'EVT-001',
-  },
-  'L1-R2-S1': {
-    status: 'occupied',
-    items: 14,
-    weight: 122,
-    eventId: 'EVT-002',
-  },
-  'L1-R2-S2': {
-    status: 'occupied',
-    items: 16,
-    weight: 166,
-    eventId: 'EVT-002',
-  },
-  'L1-R2-S3': {
-    status: 'occupied',
-    items: 10,
-    weight: 97,
-    eventId: 'EVT-002',
-  },
-  'L1-R3-S1': {
-    status: 'post-event',
-    items: 12,
-    weight: 88,
-    eventId: 'EVT-000',
-  },
-  'L1-R3-S2': {
-    status: 'post-event',
-    items: 8,
-    weight: 67,
-    eventId: 'EVT-000',
-  },
-  'L2-R1-S1': {
-    status: 'occupied',
-    items: 20,
-    weight: 221,
-    eventId: 'EVT-003',
-  },
-  'L2-R2-S1': {
-    status: 'occupied',
-    items: 18,
-    weight: 202,
-    eventId: 'EVT-003',
-  },
-  'L2-R2-S2': {
-    status: 'occupied',
-    items: 16,
-    weight: 178,
-    eventId: 'EVT-003',
-  },
-  'L3-R1-S1': {
-    status: 'occupied',
-    items: 30,
-    weight: 315,
-    eventId: 'EVT-004',
-  },
-}
-
-const initialSlots: StorageSlot[] = Array.from(
-  { length: 96 },
-  (_, index) => {
-    const level = Math.floor(index / 32) + 1
-    const row = Math.floor((index % 32) / 8) + 1
-    const slot = (index % 8) + 1
-    const id = `L${level}-R${row}-S${slot}`
-
-    return {
-      id,
-      level,
-      row,
-      slot,
-      status: 'available' as SlotStatus,
-      items: 0,
-      weight: 0,
-      eventId: null,
-      description: '',
-      ...(SHOW_DEMO_DATA ? seeded[id] : undefined),
+  const locations = storageLocations(profile.data)
+  // Each new profile read marks the tasks it shows done.
+  if (profile.updatedAt !== checkedAt) {
+    setCheckedAt(profile.updatedAt)
+    if (tasks.some((task) => !task.done && taskDone(task, locations))) {
+      setTasks(tasks.map((task) => (taskDone(task, locations) ? { ...task, done: true } : task)))
     }
-  },
-)
+  }
+  const levels = [...new Set(locations.map((location) => location.level).filter((value): value is number => value !== null))].sort((a, b) => a - b)
+  const level = chosenLevel !== null && levels.includes(chosenLevel) ? chosenLevel : (levels[0] ?? null)
+  const onLevel = locations.filter((location) => location.level === level)
+  const rows = [...new Set(onLevel.map((location) => location.row))].sort((a, b) => (a ?? 0) - (b ?? 0))
+  const pallets = onLevel.filter((location) => location.occupied).length
+  const selected = locations.find((location) => location.locationId === selectedId) ?? null
 
-export default function StorageView() {
-  const [slots, setSlots] = useState<StorageSlot[]>(initialSlots)
-  const [level, setLevel] = useState(1)
-  const [selectedId, setSelectedId] = useState<string | null>(
-    SHOW_DEMO_DATA ? 'L1-R1-S1' : null,
-  )
-  const [eventContext, setEventContext] = useState('')
-  const [manageOpen, setManageOpen] = useState(false)
-  const [loadItems, setLoadItems] = useState('')
-  const [loadWeight, setLoadWeight] = useState('')
-  const [loadDescription, setLoadDescription] = useState('')
-  const [pendingLoad, setPendingLoad] = useState<{
-    items: number
-    weight: number
-    description: string
-    eventId: string | null
-  } | null>(null)
-  const [confirmUnassign, setConfirmUnassign] = useState(false)
-  const [notice, setNotice] = useState('')
+  const openTasks = tasks.filter((task) => !taskDone(task, locations))
+  const retrieving = (location: StorageLocation) =>
+    openTasks.some((task) => task.kind === 'retrieve' && task.locationId === location.locationId)
+  // The pallet to store back: the latest one retrieved from this screen that
+  // is not in storage now.
+  const outPallet =
+    tasks.find((task) => task.kind === 'retrieve' && !locations.some((location) => location.palletId === task.palletId))?.palletId ?? ''
+  const storeValue = storePallet ?? outPallet
+  const storeCode = storeValue.trim()
+  const alreadyStored = storeCode === '' ? undefined : locations.find((location) => location.palletId === storeCode)
 
-  const visibleSlots = useMemo(
-    () => slots.filter((slot) => slot.level === level),
-    [slots, level],
-  )
-
-  const selected = slots.find(
-    (slot) => slot.id === selectedId,
-  ) ?? null
-
-  const selectedEvent = events.find(
-    (event) => event.id === selected?.eventId,
-  )
-
-  function changeLevel(nextLevel: number) {
-    setLevel(nextLevel)
+  function changeLevel(next: number) {
+    setChosenLevel(next)
     setSelectedId(null)
-    setManageOpen(false)
-    setConfirmUnassign(false)
-    setNotice('')
+    setOutcome(null)
   }
 
-  function selectSlot(id: string) {
-    setSelectedId(id)
-    setManageOpen(false)
-    setConfirmUnassign(false)
-    setNotice('')
-    setLoadItems('')
-    setLoadWeight('')
-    setLoadDescription('')
+  function selectSlot(location: StorageLocation) {
+    setSelectedId(location.locationId)
+    setOutcome(null)
   }
 
-  function updateSlot(
-    id: string,
-    changes: Partial<StorageSlot>,
-  ) {
-    setSlots((previous) =>
-      previous.map((slot) =>
-        slot.id === id ? { ...slot, ...changes } : slot,
-      ),
-    )
+  function prepareRetrieve(location: StorageLocation) {
+    setOutcome(null)
+    setDraft({
+      kind: 'retrieve',
+      palletId: location.palletId,
+      locationId: location.locationId,
+      level: location.level ?? 0,
+      fields: {
+        taskId: newTaskId(),
+        palletCode: location.palletId,
+        beginCell: cellFromLocation(location.locationId),
+        endStation: ASRS_STATION,
+      },
+    })
   }
 
-  function prepareLoad() {
-    if (!selected || selected.status !== 'available') return
-
-    const items = Number(loadItems)
-    const weight = Number(loadWeight)
-
-    if (
-      !Number.isInteger(items) ||
-      items <= 0 ||
-      !Number.isFinite(weight) ||
-      weight <= 0
-    ) {
-      setNotice('Enter a valid item count and weight.')
+  function prepareStore(location: StorageLocation) {
+    setOutcome(null)
+    if (!storeCode || !storeStation.trim() || location.level === null) {
+      setOutcome({ ok: false, text: 'Enter the pallet code and the station it is picked up from.' })
       return
     }
-
-    setPendingLoad({
-      items,
-      weight,
-      eventId: eventContext || null,
-      description: loadDescription.trim(),
+    if (alreadyStored) {
+      setOutcome({ ok: false, text: `${storeCode} is already stored in ${alreadyStored.locationId}.` })
+      return
+    }
+    setDraft({
+      kind: 'store',
+      palletId: storeCode,
+      locationId: '',
+      level: location.level,
+      fields: {
+        taskId: newTaskId(),
+        palletCode: storeCode,
+        beginStation: storeStation.trim(),
+        endLevel: String(location.level),
+      },
     })
   }
 
-  function completeLoad() {
-    if (!selected || !pendingLoad || selected.status !== 'available') return
-
-    updateSlot(selected.id, {
-      status: 'occupied',
-      ...pendingLoad,
-    })
-
-    setPendingLoad(null)
-    setManageOpen(false)
-    setNotice('Demo pallet loaded. No hardware command sent.')
-    setLoadItems('')
-    setLoadWeight('')
-    setLoadDescription('')
+  async function send(command: Draft) {
+    setDraft(null)
+    setSending(true)
+    setOutcome(null)
+    const result = await sendDeviceCommand(command.kind === 'retrieve' ? ASRS_RETRIEVE : ASRS_STORE, command.fields)
+    if (result.ok) {
+      setTasks((current) => [{ ...command, taskId: command.fields.taskId, at: Date.now(), done: false }, ...current].slice(0, 10))
+      setOutcome({ ok: true, text: `${command.kind === 'retrieve' ? 'Retrieve' : 'Store'} of ${command.palletId} accepted by the ASRS. The grid updates when the ASRS reports the pallet moved.` })
+      if (command.kind === 'store') setStorePallet(null)
+    } else {
+      setOutcome(result)
+    }
+    setSending(false)
+    refreshDevice(ASRS_PROFILE)
   }
 
-  function unassignEvent() {
-    if (!selected || !selected.eventId) return
-
-    updateSlot(selected.id, { eventId: null })
-    setConfirmUnassign(false)
-    setNotice('Event unassigned in demo storage only.')
-  }
-
-  function assignContext() {
-    if (!selected || !eventContext) return
-    if (selected.status === 'available') return
-
-    updateSlot(selected.id, { eventId: eventContext })
-    setNotice('Demo event assignment updated.')
-  }
+  const slotStatus = (location: StorageLocation) =>
+    retrieving(location) ? 'pending' : location.occupied ? 'occupied' : 'available'
 
   return (
     <div className="st-layout">
       <main className="st-main">
         <header className="st-heading">
           <div>
-            <small>STORAGE LOCATIONS</small>
-            <h2>Pallet Grid — Level {level}</h2>
+            <small>STORAGE LOCATIONS · LIVE FROM THE ASRS</small>
+            <h2>
+              {level === null ? 'Pallet Grid' : `Pallet Grid — Level ${level}`}
+              {level !== null && <span className="st-heading-count"> · {pallets} pallets · {onLevel.length - pallets} free</span>}
+            </h2>
           </div>
 
           <div className="st-levels">
-            {[1, 2, 3].map((item) => (
-              <button
-                key={item}
-                type="button"
-                className={level === item ? 'active' : ''}
-                onClick={() => changeLevel(item)}
-              >
+            {levels.map((item) => (
+              <button key={item} type="button" className={level === item ? 'active' : ''} onClick={() => changeLevel(item)}>
                 L{item}
               </button>
             ))}
@@ -279,313 +186,175 @@ export default function StorageView() {
 
         <div className="st-legend">
           <span><i className="available" /> Available</span>
-          <span><i className="reserved" /> Reserved</span>
           <span><i className="occupied" /> Occupied</span>
-          <span><i className="attention" /> Attention</span>
-          <span><i className="retrieved" /> Retrieved</span>
+          <span><i className="pending" /> Retrieve in progress</span>
         </div>
 
-        {!SHOW_DEMO_DATA && (
-          <p className="no-data-yet">
-            Pallet contents are not connected yet. The grey slots show the layout only, not what is stored.
+        {!profile.data ? (
+          <p className="no-data-yet" title={profile.detail}>
+            {profile.state === 'checking' ? 'Reading the storage from the ASRS…' : `ASRS storage not available (${profile.label}): ${profile.detail}`}
           </p>
+        ) : locations.length === 0 ? (
+          <p className="no-data-yet">The ASRS profile lists no storage locations.</p>
+        ) : (
+          <div className="st-grid-area">
+            {rows.map((row) => (
+              <section className="st-row" key={row ?? 'none'}>
+                <small>ROW {row ?? '?'}</small>
+                <div className="st-slot-row">
+                  {onLevel
+                    .filter((location) => location.row === row)
+                    .sort((a, b) => (a.depth ?? 0) - (b.depth ?? 0))
+                    .map((location) => {
+                      const isSelected = selectedId === location.locationId
+                      return (
+                        <button
+                          key={location.locationId}
+                          type="button"
+                          title={`${location.locationId}${location.palletId ? ` · ${location.palletId}` : ' · free'}`}
+                          className={['st-slot', slotStatus(location), isSelected ? 'selected' : ''].join(' ')}
+                          onClick={() => selectSlot(location)}
+                          aria-pressed={isSelected}
+                        >
+                          <i className="st-dot" />
+                          <span>D{location.depth ?? '?'}</span>
+                          <strong>{location.palletId || 'FREE'}</strong>
+                        </button>
+                      )
+                    })}
+                </div>
+              </section>
+            ))}
+          </div>
         )}
-
-        <div className={`st-grid-area${SHOW_DEMO_DATA ? '' : ' not-connected'}`}>
-          {[1, 2, 3, 4].map((row) => (
-            <section className="st-row" key={row}>
-              <small>ROW {row}</small>
-
-              <div className="st-slot-row">
-                {visibleSlots
-                  .filter((slot) => slot.row === row)
-                  .map((slot) => {
-                    const isSelected = selectedId === slot.id
-                    const isEmpty = slot.status === 'available'
-                    const isPostEvent = slot.status === 'post-event'
-
-                    return (
-                      <button
-                        key={slot.id}
-                        type="button"
-                        title={slot.id}
-                        className={[
-                          'st-slot',
-                          slot.status,
-                          isSelected ? 'selected' : '',
-                        ].join(' ')}
-                        onClick={() => selectSlot(slot.id)}
-                        aria-pressed={isSelected}
-                      >
-                        <i className="st-dot" />
-                        <span>S{slot.slot}</span>
-                        <strong>
-                          {isEmpty
-                            ? 'OPEN'
-                            : isPostEvent || slot.weight > 0
-                              ? `${slot.weight}kg`
-                              : 'EMPTY'}
-                        </strong>
-                      </button>
-                    )
-                  })}
-              </div>
-            </section>
-          ))}
-        </div>
       </main>
 
       <aside className="st-side">
-        <div className="st-context">
-          <label htmlFor="st-event-context">
-            ACTIVE EVENT CONTEXT
-          </label>
-
-          <select
-            id="st-event-context"
-            value={eventContext}
-            onChange={(event) => {
-              setEventContext(event.target.value)
-              setNotice('')
-            }}
-          >
-            <option value="">— No event selected —</option>
-            {events.map((event) => (
-              <option key={event.id} value={event.id}>
-                {event.title}
-              </option>
-            ))}
-          </select>
-        </div>
-
         {!selected ? (
           <div className="st-empty-panel">
             <Package size={28} />
             <strong>Select a Cell</strong>
             <p>
-              Tap any storage slot to view contents
-              and available actions.
+              {profile.data
+                ? 'Tap a pallet to retrieve it to the station, or a free cell to store a pallet on that level.'
+                : 'The grid appears once the ASRS profile can be read.'}
             </p>
           </div>
         ) : (
           <div className="st-control">
-            <small className="st-eyebrow">SLOT CONTROL</small>
-            <h2>{selected.id}</h2>
+            <small className="st-eyebrow">STORAGE CELL · {selected.locationId} · {cellFromLocation(selected.locationId)}</small>
+            <h2>{selected.palletId || 'Free cell'}</h2>
 
-            <span className={`st-status ${selected.status}`}>
-              {selected.status === 'available'
-                ? 'EMPTY'
-                : selected.status === 'post-event'
-                  ? 'POST EVENT'
-                  : selected.status.toUpperCase()}
+            <span className={`st-status ${slotStatus(selected)}`}>
+              {retrieving(selected) ? 'RETRIEVE IN PROGRESS' : selected.occupied ? 'OCCUPIED' : 'AVAILABLE'}
             </span>
 
             <div className="st-stats">
-              <div>
-                <small>Level</small>
-                <strong>{selected.level}</strong>
-              </div>
-              <div>
-                <small>Row</small>
-                <strong>{selected.row}</strong>
-              </div>
-              <div>
-                <small>Slot</small>
-                <strong>{selected.slot}</strong>
-              </div>
-              <div>
-                <small>Sensor</small>
-                <strong>
-                  {selected.status === 'available'
-                    ? 'Clear'
-                    : `${selected.weight.toFixed(1)} kg`}
-                </strong>
-              </div>
-              <div>
-                <small>Items</small>
-                <strong>{selected.items}</strong>
-              </div>
-              <div>
-                <small>Sensor Status</small>
-                <strong>
-                  {selected.status === 'post-event'
-                    ? 'warn'
-                    : 'ok'}
-                </strong>
-              </div>
+              <div><small>Level</small><strong>{selected.level ?? '—'}</strong></div>
+              <div><small>Row</small><strong>{selected.row ?? '—'}</strong></div>
+              <div><small>Depth</small><strong>{selected.depth ?? '—'}</strong></div>
+              <div><small>Weight</small><strong>{selected.weightKg === null ? '—' : `${selected.weightKg} kg`}</strong></div>
             </div>
 
-            {selectedEvent && (
-              <div className="st-event-tag">
-                Reserved for {selectedEvent.title}
-              </div>
-            )}
-
-            <button
-              type="button"
-              className="st-manage-btn"
-              onClick={() => {
-                setManageOpen((value) => !value)
-                setNotice('')
-              }}
-             {...unavailable}>
-              <ClipboardList size={15} />
-              Manage Contents
-            </button>
-
-            {manageOpen && (
-              <div className="st-manage-panel">
-                {selected.status === 'available' ? (
-                  <>
-                    <h3>LOAD PALLET</h3>
-
-                    <label>
-                      Items
-                      <input
-                        type="number"
-                        min="1"
-                        value={loadItems}
-                        onChange={(event) =>
-                          setLoadItems(event.target.value)
-                        }
-                      />
-                    </label>
-
-                    <label>
-                      Weight (kg)
-                      <input
-                        type="number"
-                        min="0.1"
-                        step="0.1"
-                        value={loadWeight}
-                        onChange={(event) =>
-                          setLoadWeight(event.target.value)
-                        }
-                      />
-                    </label>
-
-                    <label>
-                      Description
-                      <textarea
-                        rows={2}
-                        value={loadDescription}
-                        onChange={(event) =>
-                          setLoadDescription(event.target.value)
-                        }
-                      />
-                    </label>
-
-                    <button
-                      type="button"
-                      className="st-load-btn"
-                      onClick={prepareLoad}
-                     {...unavailable}>
-                      <Upload size={15} />
-                      Load Pallet
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <h3>PALLET CONTENTS</h3>
-                    <p>
-                      <strong>{selected.items}</strong> items
-                    </p>
-                    <p>
-                      Weight: <strong>{selected.weight} kg</strong>
-                    </p>
-                    <p>
-                      {selected.description ||
-                        'No item description available in demo data.'}
-                    </p>
-
-                    {eventContext &&
-                      selected.eventId !== eventContext && (
-                        <button
-                          type="button"
-                          className="st-load-btn"
-                          onClick={assignContext}
-                         {...unavailable}>
-                          <Check size={15} />
-                          Assign Selected Event
-                        </button>
-                      )}
-                  </>
-                )}
-              </div>
-            )}
-
-            {selected.eventId && (
+            {selected.occupied ? (
               <button
                 type="button"
-                className="st-unassign-btn"
-                onClick={() => setConfirmUnassign(true)}
-               {...unavailable}>
-                <X size={15} />
-                Unassign Event
+                className="st-manage-btn st-command-btn"
+                disabled={sending || retrieving(selected)}
+                onClick={() => prepareRetrieve(selected)}
+              >
+                <ArrowDownToLine size={15} />
+                Retrieve to {ASRS_STATION}
               </button>
+            ) : (
+              <div className="st-manage-panel">
+                <h3>STORE A PALLET ON LEVEL {selected.level ?? '?'}</h3>
+                <label>
+                  Pallet code
+                  <input
+                    value={storeValue}
+                    placeholder="e.g. PALLET-027"
+                    maxLength={100}
+                    onChange={(event) => setStorePallet(event.target.value)}
+                  />
+                </label>
+                <label>
+                  From station
+                  <input value={storeStation} maxLength={100} onChange={(event) => setStoreStation(event.target.value)} />
+                </label>
+                <p>The ASRS chooses the free cell on this level.</p>
+                <button
+                  type="button"
+                  className="st-load-btn st-command-btn"
+                  disabled={sending || !storeCode || !storeStation.trim()}
+                  onClick={() => prepareStore(selected)}
+                >
+                  <ArrowUpFromLine size={15} />
+                  Store on Level {selected.level ?? '?'}
+                </button>
+              </div>
             )}
 
-            {notice && (
-              <p className="st-notice" role="status">
-                {notice}
+            {(sending || outcome) && (
+              <p className={`equipment-outcome${sending ? '' : outcome?.ok ? ' ok' : ' bad'}`} role="status">
+                {sending ? 'Sending to the ASRS…' : outcome?.text}
               </p>
             )}
           </div>
         )}
+
+        {tasks.length > 0 && (
+          <div className="st-tasks">
+            <small className="st-eyebrow">PALLET TASKS FROM THIS SCREEN</small>
+            <ul>
+              {tasks.map((task) => {
+                const done = taskDone(task, locations)
+                return (
+                  <li key={`${task.taskId}-${task.at}`} className={done ? 'done' : ''}>
+                    <strong>
+                      {task.kind === 'retrieve' ? 'Retrieve' : 'Store'} {task.palletId}
+                    </strong>
+                    <span>
+                      {task.kind === 'retrieve'
+                        ? `${task.fields.beginCell} → ${task.fields.endStation}`
+                        : `${task.fields.beginStation} → level ${task.level}`}
+                      {' · '}accepted {clock(task.at)}
+                    </span>
+                    <em>{done ? 'Done: the ASRS profile shows the pallet moved' : 'Waiting for the ASRS…'}</em>
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        )}
       </aside>
 
-      {pendingLoad && selected && (
-        <TransactionDialog
-          title="Load pallet into storage?"
-          description={`Confirm loading ${pendingLoad.items} items (${pendingLoad.weight} kg) into ${selected.id}.`}
-          confirmLabel="load pallet"
-          steps={['Load request accepted', 'Pallet loading into storage', 'Pallet secured in storage']}
-          onComplete={completeLoad}
-          onClose={() => setPendingLoad(null)}
-        />
-      )}
-
-      {confirmUnassign && selected && (
-        <div className="st-modal-backdrop">
-          <section
-            className="st-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Unassign event confirmation"
-          >
+      {draft && (
+        <div className="st-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setDraft(null) }}>
+          <section className="st-modal" role="alertdialog" aria-modal="true" aria-labelledby="st-confirm-title">
             <div className="st-modal-header">
-              <h3>Unassign Event?</h3>
-              <button
-                type="button"
-                aria-label="Close"
-                onClick={() => setConfirmUnassign(false)}
-              >
+              <h3 id="st-confirm-title">
+                {draft.kind === 'retrieve' ? `Retrieve ${draft.palletId}?` : `Store ${draft.palletId} on level ${draft.level}?`}
+              </h3>
+              <button type="button" aria-label="Close" onClick={() => setDraft(null)}>
                 <X size={18} />
               </button>
             </div>
 
             <p>
-              Remove the event assignment from{' '}
-              <strong>{selected.id}</strong>?
+              {draft.kind === 'retrieve'
+                ? <>From cell <strong>{draft.fields.beginCell}</strong> (location {draft.locationId}) to station <strong>{draft.fields.endStation}</strong>.</>
+                : <>From station <strong>{draft.fields.beginStation}</strong> into level <strong>{draft.fields.endLevel}</strong>; the ASRS picks the cell.</>}
             </p>
-
             <p>
-              This only updates the frontend demonstration.
+              This moves the real equipment. Confirm the station is clear. The HMI sends{' '}
+              {draft.kind === 'retrieve' ? 'Pallet' : 'PalletReturn'} to the ASRS with TaskID {draft.fields.taskId}.
             </p>
 
             <div className="st-modal-actions">
-              <button
-                type="button"
-                onClick={() => setConfirmUnassign(false)}
-              >
-                Cancel
-              </button>
-
-              <button
-                type="button"
-                onClick={unassignEvent}
-              >
-                Confirm Demo
+              <button type="button" onClick={() => setDraft(null)}>Cancel</button>
+              <button type="button" onClick={() => void send(draft)}>
+                Yes, {draft.kind === 'retrieve' ? 'retrieve' : 'store'}
               </button>
             </div>
           </section>

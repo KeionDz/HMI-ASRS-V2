@@ -9,7 +9,10 @@
 //   MOCK_ASRS_PORT=19000 MOCK_MOVE_MS=3000 npm run mock:asrs
 //
 // Test controls (not part of the vendor interface):
-//   POST /__mock/state     merge { estop, mode, interlock, online, fault, delayMs }
+//   POST /__mock/state     merge { estop, mode, interlock, online, fault, delayMs, shutterIdle }
+//                          shutterIdle: true answers ShutterDoorStatus like the
+//                          site ASRS (16 Dec 2026): MovementStatus stays IDLE and
+//                          CurrentLevel carries OPEN / MOVING / CLOSED.
 //   GET  /__mock/received  every request received, oldest first
 //   POST /__mock/reset     back to the starting state
 
@@ -70,6 +73,7 @@ function initialState() {
     online: true,
     fault: null as null | { code: string; message: string; stillActive: boolean },
     delayMs: 0,
+    shutterIdle: false,
   };
 }
 
@@ -157,7 +161,8 @@ function handle(endpoint: string, body: Record<string, unknown>) {
     case "ShutterDoorStatus":
       return envelope(id, 0, "OK", {
         ShutterDoorId: DOOR_ID,
-        MovementStatus: state.shutter.movement,
+        MovementStatus: state.shutterIdle ? "IDLE" : state.shutter.movement,
+        ...(state.shutterIdle ? { CurrentLevel: state.shutter.movement } : {}),
         OperatingMode: state.mode,
         Online: state.online,
         EmergencyStopStatus: state.estop ? "ACTIVE" : "RELEASED",
